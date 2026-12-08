@@ -92,7 +92,7 @@ interface HaichiCadWorkspaceProps {
 const WORLD_PX_PER_M = 20; // 1 meter = 20 SVG units at zoom 1.0
 
 function buildInitialCadDocument(project: BessProjectState): HaichiCadDocument {
-  if (project.cadDoc && project.cadDoc.sitePolygon && project.cadDoc.sitePolygon.length >= 3) {
+  if (project.cadDoc && Array.isArray(project.cadDoc.sitePolygon)) {
     return project.cadDoc;
   }
   const w = project.siteWidthM || 40;
@@ -319,6 +319,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
   // Multi-Selection & Drawing Buffers (supports single click, Shift+Click multi-select, Box Select & Area Erase!)
   const [selectedEquipIds, setSelectedEquipIds] = useState<string[]>([]);
   const [selectedPrimIds, setSelectedPrimIds] = useState<string[]>([]);
+  const [isSiteSelected, setIsSiteSelected] = useState<boolean>(false);
   const [marqueeBox, setMarqueeBox] = useState<null | {
     mode: 'select' | 'erase';
     start: Point2D;
@@ -328,19 +329,22 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
   const [draftPoints, setDraftPoints] = useState<Point2D[]>([]);
   const [cursorWorld, setCursorWorld] = useState<Point2D>({ x: 0, y: 0 });
 
-  const totalSelectedCount = selectedEquipIds.length + selectedPrimIds.length;
-  const selectedEquipId = selectedEquipIds.length === 1 && selectedPrimIds.length === 0 ? selectedEquipIds[0] : null;
-  const selectedPrimId = selectedPrimIds.length === 1 && selectedEquipIds.length === 0 ? selectedPrimIds[0] : null;
+  const totalSelectedCount = selectedEquipIds.length + selectedPrimIds.length + (isSiteSelected ? 1 : 0);
+  const selectedEquipId = selectedEquipIds.length === 1 && selectedPrimIds.length === 0 && !isSiteSelected ? selectedEquipIds[0] : null;
+  const selectedPrimId = selectedPrimIds.length === 1 && selectedEquipIds.length === 0 && !isSiteSelected ? selectedPrimIds[0] : null;
 
   const setSelectedEquipId = useCallback((id: string | null) => {
     setSelectedEquipIds(id ? [id] : []);
+    if (id) setIsSiteSelected(false);
   }, []);
   const setSelectedPrimId = useCallback((id: string | null) => {
     setSelectedPrimIds(id ? [id] : []);
+    if (id) setIsSiteSelected(false);
   }, []);
   const clearAllSelection = useCallback(() => {
     setSelectedEquipIds([]);
     setSelectedPrimIds([]);
+    setIsSiteSelected(false);
   }, []);
 
   // Interactive Dragging Refs
@@ -710,6 +714,13 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
     [commitDoc, doc.equipment]
   );
 
+  const handleDeleteSiteBoundary = useCallback(() => {
+    if (doc.sitePolygon.length === 0) return;
+    commitDoc(prev => ({ ...prev, sitePolygon: [] }));
+    setIsSiteSelected(false);
+    flashToast('敷地境界線（およびフェンス）を削除しました（「戻す」で復元・左の「敷地境界」で再描画できます）');
+  }, [commitDoc, doc.sitePolygon.length, flashToast]);
+
   const deleteSelection = useCallback(
     (equipId?: string | null, primId?: string | null) => {
       if (equipId) {
@@ -722,13 +733,14 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
         setSelectedPrimIds(prev => prev.filter(x => x !== primId));
         return;
       }
-      if (selectedEquipIds.length === 0 && selectedPrimIds.length === 0) return;
+      if (selectedEquipIds.length === 0 && selectedPrimIds.length === 0 && !isSiteSelected) return;
       const eSet = new Set(selectedEquipIds);
       const pSet = new Set(selectedPrimIds);
-      const count = eSet.size + pSet.size;
+      const count = eSet.size + pSet.size + (isSiteSelected ? 1 : 0);
       commitDoc(
         prev => ({
           ...prev,
+          sitePolygon: isSiteSelected ? [] : prev.sitePolygon,
           equipment: prev.equipment.filter(e => !eSet.has(e.id)),
           primitives: prev.primitives.filter(p => !pSet.has(p.id))
         }),
@@ -736,9 +748,10 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
       );
       setSelectedEquipIds([]);
       setSelectedPrimIds([]);
+      setIsSiteSelected(false);
       flashToast(`${count}件のオブジェクトを削除しました（戻す で復元できます）`);
     },
-    [commitDoc, flashToast, selectedEquipIds, selectedPrimIds]
+    [commitDoc, flashToast, isSiteSelected, selectedEquipIds, selectedPrimIds]
   );
 
   const handleClearAllPrimitives = useCallback(() => {
@@ -1342,7 +1355,10 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
       if (isNonTrivial) {
         const hitEquipIds = doc.equipment.filter(eq => isEquipmentInBox(eq, box)).map(eq => eq.id);
         const hitPrimIds = doc.primitives.filter(pr => isPrimitiveInBox(pr, box)).map(pr => pr.id);
-        const hitCount = hitEquipIds.length + hitPrimIds.length;
+        const hitSite =
+          doc.sitePolygon.length >= 3 &&
+          doc.sitePolygon.every(p => p.x >= box.minX && p.x <= box.maxX && p.y >= box.minY && p.y <= box.maxY);
+        const hitCount = hitEquipIds.length + hitPrimIds.length + (hitSite ? 1 : 0);
 
         if (marqueeBox.mode === 'erase') {
           if (hitCount > 0) {
@@ -1351,6 +1367,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
             commitDoc(
               prev => ({
                 ...prev,
+                sitePolygon: hitSite ? [] : prev.sitePolygon,
                 equipment: prev.equipment.filter(e => !eSet.has(e.id)),
                 primitives: prev.primitives.filter(p => !pSet.has(p.id))
               }),
@@ -1358,6 +1375,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
             );
             setSelectedEquipIds(prev => prev.filter(id => !eSet.has(id)));
             setSelectedPrimIds(prev => prev.filter(id => !pSet.has(id)));
+            if (hitSite) setIsSiteSelected(false);
             flashToast(`範囲内の ${hitCount}件 をまとめて削除しました（戻す で復元可）`);
           } else {
             flashToast('指定範囲内に削除対象のオブジェクトがありませんでした');
@@ -1366,9 +1384,11 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
           if (marqueeBox.additive) {
             setSelectedEquipIds(prev => Array.from(new Set([...prev, ...hitEquipIds])));
             setSelectedPrimIds(prev => Array.from(new Set([...prev, ...hitPrimIds])));
+            if (hitSite) setIsSiteSelected(true);
           } else {
             setSelectedEquipIds(hitEquipIds);
             setSelectedPrimIds(hitPrimIds);
+            setIsSiteSelected(hitSite);
           }
           if (hitCount > 0) {
             flashToast(`${hitCount}件 を選択しました（「削除」ボタンまたは Deleteキーで一括削除できます）`);
@@ -2203,7 +2223,9 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
             <div className="absolute top-9 left-3 z-25 bg-slate-900/95 text-white rounded-xl px-3 py-1.5 shadow-xl border border-blue-400/50 flex items-center gap-2 text-xs">
               <span className="font-bold text-amber-300">
                 {totalSelectedCount === 1
-                  ? selectedEquip
+                  ? isSiteSelected
+                    ? '選択中: 敷地境界線 (外周)'
+                    : selectedEquip
                     ? `選択中: ${selectedEquip.label}`
                     : selectedPrim
                     ? `選択中: ${
@@ -2454,9 +2476,35 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                   <polygon
                     points={doc.sitePolygon.map(p => `${p.x * WORLD_PX_PER_M},${p.y * WORLD_PX_PER_M}`).join(' ')}
                     fill={doc.underlay.kind === 'none' ? '#ffffff' : 'rgba(255,255,255,0.14)'}
-                    stroke={styles.boundaryColor}
-                    strokeWidth={styles.boundaryWidth / zoom}
+                    stroke={isSiteSelected ? '#2563eb' : styles.boundaryColor}
+                    strokeWidth={(isSiteSelected ? Math.max(3.5, styles.boundaryWidth + 1.2) : styles.boundaryWidth) / zoom}
                     strokeDasharray={`${12 / zoom} ${4 / zoom} ${2.5 / zoom} ${4 / zoom}`}
+                  />
+                  {/* Wide transparent edge-only hit target so clicking ON the red boundary line selects or erases it effortlessly! */}
+                  <polygon
+                    points={doc.sitePolygon.map(p => `${p.x * WORLD_PX_PER_M},${p.y * WORLD_PX_PER_M}`).join(' ')}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={16 / zoom}
+                    className={tool === 'erase' ? 'cursor-crosshair' : 'cursor-pointer'}
+                    onMouseDown={e => {
+                      if (printMode || e.button !== 0) return;
+                      if (tool === 'erase') {
+                        e.stopPropagation();
+                        handleDeleteSiteBoundary();
+                        return;
+                      }
+                      if (tool === 'select') {
+                        e.stopPropagation();
+                        if (e.shiftKey) {
+                          setIsSiteSelected(v => !v);
+                        } else {
+                          setIsSiteSelected(true);
+                          setSelectedEquipIds([]);
+                          setSelectedPrimIds([]);
+                        }
+                      }
+                    }}
                   />
 
                   {/* Inner Fence Polygon (フェンス) */}
@@ -3439,6 +3487,12 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                     <span>選択中の作図（線・文字・寸法等）:</span>
                     <strong className="font-mono text-[#002B49]">{selectedPrimIds.length}件</strong>
                   </div>
+                  {isSiteSelected && (
+                    <div className="flex justify-between font-semibold text-rose-700">
+                      <span>敷地境界線（外周）:</span>
+                      <strong className="font-mono">選択中</strong>
+                    </div>
+                  )}
                 </div>
 
                 {/* Batch Color & Line Width for Selected Primitives */}
@@ -4121,6 +4175,27 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                     <div className="flex items-center justify-between text-[10.5px]">
                       <span className="font-bold text-rose-700">敷地境界線（外周）</span>
                       <div className="flex items-center gap-1.5">
+                        {doc.sitePolygon.length >= 3 ? (
+                          <button
+                            type="button"
+                            onClick={handleDeleteSiteBoundary}
+                            className="px-1.5 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold text-[9.5px] cursor-pointer"
+                            title="現在の敷地境界線を削除"
+                          >
+                            境界線を削除
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTool('site_poly');
+                              setDraftPoints([]);
+                            }}
+                            className="px-1.5 py-0.5 rounded bg-blue-100 hover:bg-blue-200 text-blue-800 font-bold text-[9.5px] cursor-pointer"
+                          >
+                            境界線を描く
+                          </button>
+                        )}
                         <span className="font-mono text-[10px] text-slate-600">{styles.boundaryWidth.toFixed(1)}px</span>
                         <input
                           type="color"
@@ -4714,6 +4789,18 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
               >
                 敷地境界ポリゴンを描画
               </button>
+              {doc.sitePolygon.length >= 3 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleDeleteSiteBoundary();
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-rose-50 font-bold text-rose-700 cursor-pointer"
+                >
+                  敷地境界線を削除
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
