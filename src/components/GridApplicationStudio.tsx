@@ -82,7 +82,7 @@ export const GridApplicationStudio: React.FC<GridApplicationStudioProps> = ({ la
   });
 
   // --- TAB B: HAICHI (Site Layout) Parameters ---
-  const [siteWidthM, setSiteWidthM] = useState<number>(34);
+  const [siteWidthM, setSiteWidthM] = useState<number>(40);
   const [siteDepthM, setSiteDepthM] = useState<number>(22);
   const [roadSide, setRoadSide] = useState<'SOUTH' | 'NORTH' | 'EAST' | 'WEST'>('SOUTH');
   const [containerType, setContainerType] = useState<'ft20' | 'ft40' | 'cubicle'>('ft20');
@@ -383,7 +383,7 @@ export const GridApplicationStudio: React.FC<GridApplicationStudioProps> = ({ la
                 GRID CONNECTION APPLICATION STUDIO ｜ 電力接続検討・消防事前協議 図面自動生成
               </span>
             </div>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight !text-white">
               {isEn
                 ? 'Japan Grid Application: Tansen (SLD) & Haichi (Site Layout) Generator'
                 : '電力申請用 単線結線図(単線)・機器配置図(配置) Web作成スタジオ'}
@@ -1019,7 +1019,7 @@ export const GridApplicationStudio: React.FC<GridApplicationStudioProps> = ({ la
                 <line x1="275" y1="168" x2="275" y2="180" stroke="#0f172a" strokeWidth="1.4" />
                 <line x1="265" y1="180" x2="285" y2="180" stroke="#0f172a" strokeWidth="1.4" />
                 <line x1="269" y1="184" x2="281" y2="184" stroke="#0f172a" strokeWidth="1.2" />
-                <text x="200" y="162" fontSize="9.5" fill="#475569">避雷器 (A種接地)</text>
+                <text x="250" y="162" textAnchor="end" fontSize="9.5" fill="#475569">避雷器 (A種接地)</text>
 
                 {/* Metering VCT / MOF */}
                 <line x1="360" y1="142" x2="360" y2="190" stroke="#0f172a" strokeWidth="2.2" />
@@ -1207,7 +1207,7 @@ export const GridApplicationStudio: React.FC<GridApplicationStudioProps> = ({ la
                   </text>
 
                   <text x="10" y="54" fontSize="10" fontWeight="700" fill="#475569">件 名</text>
-                  <text x="96" y="54" fontSize="10.5" fontWeight="700" fill="#0f172a">{projectName.slice(0, 22)}</text>
+                  <text x="96" y="54" fontSize="9.5" fontWeight="700" fill="#0f172a">{projectName.slice(0, 26)}</text>
 
                   <text x="10" y="88" fontSize="10" fontWeight="700" fill="#475569">設置場所</text>
                   <text x="96" y="88" fontSize="10" fill="#0f172a">{siteAddress.slice(0, 24)}</text>
@@ -1240,6 +1240,9 @@ export const GridApplicationStudio: React.FC<GridApplicationStudioProps> = ({ la
                   <pattern id="fireHatch" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
                     <line x1="0" y1="0" x2="0" y2="8" stroke="#ef4444" strokeWidth="1.2" strokeOpacity="0.35" />
                   </pattern>
+                  <clipPath id="haichiDrawingClip">
+                    <rect x="26" y="58" width="738" height="654" />
+                  </clipPath>
                 </defs>
 
                 {/* Outer JIS Drawing Border */}
@@ -1324,6 +1327,7 @@ export const GridApplicationStudio: React.FC<GridApplicationStudioProps> = ({ la
                 </text>
 
                 {/* Fire Clearance 3m Zone around Each BESS Container */}
+                <g clipPath="url(#haichiDrawingClip)">
                 {haichiLayout.containers.map(c => {
                   const padPx = (hasFirewall ? 1.0 : 3.0) * pxPerMeter;
                   const rx = originX + c.x * pxPerMeter - padPx;
@@ -1390,9 +1394,9 @@ export const GridApplicationStudio: React.FC<GridApplicationStudioProps> = ({ la
                     />
                     <text
                       x={originX + (haichiLayout.pcsPos.x + haichiLayout.pcsPos.w / 2) * pxPerMeter}
-                      y={originY + (haichiLayout.pcsPos.y + haichiLayout.pcsPos.d / 2 + 3) * pxPerMeter}
+                      y={originY + (haichiLayout.pcsPos.y + haichiLayout.pcsPos.d / 2) * pxPerMeter + 3}
                       textAnchor="middle"
-                      fontSize="9.5"
+                      fontSize="9"
                       fontWeight="700"
                       fill="#ffffff"
                     >
@@ -1415,17 +1419,17 @@ export const GridApplicationStudio: React.FC<GridApplicationStudioProps> = ({ la
                   />
                   <text
                     x={originX + (haichiLayout.cubiclePos.x + haichiLayout.cubiclePos.w / 2) * pxPerMeter}
-                    y={originY + (haichiLayout.cubiclePos.y + haichiLayout.cubiclePos.d / 2 - 2) * pxPerMeter}
+                    y={originY + (haichiLayout.cubiclePos.y + haichiLayout.cubiclePos.d / 2) * pxPerMeter - 3}
                     textAnchor="middle"
-                    fontSize="9.5"
+                    fontSize="8.5"
                     fontWeight="700"
                     fill="#ffffff"
                   >
-                    受変電キュービクル
+                    キュービクル
                   </text>
                   <text
                     x={originX + (haichiLayout.cubiclePos.x + haichiLayout.cubiclePos.w / 2) * pxPerMeter}
-                    y={originY + (haichiLayout.cubiclePos.y + haichiLayout.cubiclePos.d / 2 + 10) * pxPerMeter}
+                    y={originY + (haichiLayout.cubiclePos.y + haichiLayout.cubiclePos.d / 2) * pxPerMeter + 9}
                     textAnchor="middle"
                     fontSize="8"
                     fill="#fef3c7"
@@ -1455,6 +1459,7 @@ export const GridApplicationStudio: React.FC<GridApplicationStudioProps> = ({ la
                   >
                     引込柱(PAS)
                   </text>
+                </g>
                 </g>
 
                 {/* Site Width Dimension Line (Top) */}
@@ -1570,7 +1575,7 @@ export const GridApplicationStudio: React.FC<GridApplicationStudioProps> = ({ la
                   <line x1="82" y1="32" x2="82" y2="186" stroke="#0f172a" strokeWidth="1" />
 
                   <text x="10" y="54" fontSize="10" fontWeight="700" fill="#475569">件 名</text>
-                  <text x="90" y="54" fontSize="10" fontWeight="700" fill="#0f172a">{projectName.slice(0, 20)}</text>
+                  <text x="90" y="54" fontSize="9" fontWeight="700" fill="#0f172a">{projectName.slice(0, 26)}</text>
 
                   <text x="10" y="88" fontSize="10" fontWeight="700" fill="#475569">設置場所</text>
                   <text x="90" y="88" fontSize="10" fill="#0f172a">{siteAddress.slice(0, 22)}</text>

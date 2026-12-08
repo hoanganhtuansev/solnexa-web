@@ -111,7 +111,7 @@ export const CorporateHomeView: React.FC<CorporateHomeViewProps> = ({
       image: siteConfig.hero?.bgImage || APP_IMAGES.solarFrontierDaylight,
       tag: siteConfig.hero?.tagline || '01 ｜ JAPAN GRID-SCALE BESS & SOLAR',
       headline: isEn
-        ? 'Japan Grid-Scale BESS &\nSolar Engineering Studio.'
+        ? 'Japan Grid-Scale BESS &\n Solar Engineering Studio.'
         : siteConfig.hero?.titleLine1
         ? [siteConfig.hero.titleLine1, siteConfig.hero.titleLine2, siteConfig.hero.titleLine3].filter(Boolean).join('\n')
         : '持続可能な未来を、\n太陽光と系統用蓄電池の\n最先端技術で創る。',

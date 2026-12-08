@@ -996,7 +996,7 @@ export const BessCurtailmentRevenueCalculator: React.FC<BessCurtailmentRevenueCa
                 </span>
               )}
             </div>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight !text-white">
               {isEn
                 ? 'Japan Grid-Scale BESS ROI & JEPX Arbitrage Simulator (2026 Edition)'
                 : '系統用・FIP蓄電池 収益＆JEPXアービトラージ試算（2026年制度対応 Pro）'}
@@ -1624,7 +1624,7 @@ export const BessCurtailmentRevenueCalculator: React.FC<BessCurtailmentRevenueCa
               <div className="text-[10px] font-bold text-slate-500 uppercase">
                 {isEn ? 'Year-1 Net CF' : '初年度 ネットCF'}
               </div>
-              <div className="text-xl sm:text-2xl font-black text-slate-900 font-mono mt-1">
+              <div className="text-xl sm:text-2xl font-black text-slate-900 font-mono mt-1 whitespace-nowrap">
                 ¥{Math.round(calcResults.annualNetCashFlowYear1Man).toLocaleString()}
                 <span className="text-xs font-normal text-slate-500 ml-0.5">万</span>
               </div>
@@ -1650,7 +1650,7 @@ export const BessCurtailmentRevenueCalculator: React.FC<BessCurtailmentRevenueCa
                 {isEn ? '20Y Net Profit' : '20年累計純利益'}
               </div>
               <div
-                className={`text-2xl font-black font-mono mt-1 ${
+                className={`text-xl sm:text-2xl font-black font-mono mt-1 whitespace-nowrap ${
                   calcResults.cumulative20YrNetProfitMan >= 0 ? 'text-blue-700' : 'text-rose-600'
                 }`}
               >

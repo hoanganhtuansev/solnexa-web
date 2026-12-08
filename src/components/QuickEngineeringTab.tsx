@@ -1739,7 +1739,7 @@ Standard: JIS C 3605 / 極東電線 技術資料 / 内線規程
 
       {/* ========================================================= */}
       {/* FLOATING ACTION DOCK */}
-      <div className="fixed bottom-5 right-24 z-40 flex items-center gap-2 bg-slate-900/90 text-white p-1.5 rounded-2xl shadow-xl backdrop-blur-md border border-slate-700 select-none">
+      <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 bg-slate-900/90 text-white p-1.5 rounded-2xl shadow-xl backdrop-blur-md border border-slate-700 select-none">
         <button
           type="button"
           onClick={() => setIsToolGridModalOpen(true)}

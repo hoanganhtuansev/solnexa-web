@@ -265,18 +265,18 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </div>
         ) : (
-          <div className="hidden sm:flex items-center space-x-1.5 text-xs text-slate-500 font-medium">
-            <span className="text-slate-400">Workspace</span>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
-            <span className="text-slate-900 font-semibold">{TAB_LABELS[activeTab] || 'Workspace'}</span>
+          <div className="hidden lg:flex items-center space-x-1.5 text-xs text-slate-500 font-medium whitespace-nowrap truncate max-w-[230px]">
+            <span className="text-slate-400 shrink-0">Workspace</span>
+            <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+            <span className="text-slate-900 font-semibold truncate">{TAB_LABELS[activeTab] || 'Workspace'}</span>
           </div>
         )}
       </div>
 
       {/* Right: Search Input, Quick Command, Notifications, User Avatar "HT" */}
-      <div className="flex items-center space-x-3 shrink-0">
+      <div className="flex items-center space-x-2 sm:space-x-3 shrink-0">
         {/* Search input with functional Command Palette popup */}
-        <div ref={searchContainerRef} className="relative hidden md:block w-64 lg:w-72">
+        <div ref={searchContainerRef} className="relative hidden xl:block w-56">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             ref={searchInputRef}
