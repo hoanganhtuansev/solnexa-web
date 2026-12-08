@@ -28,6 +28,8 @@ import { APP_IMAGES } from '../assets/images';
 interface HeaderProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
+  lang?: 'JP' | 'EN';
+  onChangeLang?: (lang: 'JP' | 'EN') => void;
   projectName?: string;
   activeProjectSubView?: ProjectSubView;
   onSelectProjectSubView?: (view: ProjectSubView) => void;
@@ -90,6 +92,8 @@ interface NotificationItem {
 export const Header: React.FC<HeaderProps> = ({
   activeTab,
   onSelectTab,
+  lang = 'JP',
+  onChangeLang,
   projectName = 'Chiba Factory Solar',
   activeProjectSubView = 'overview',
   onSelectProjectSubView,
@@ -350,6 +354,20 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
         </div>
+
+        {/* Language Switcher (JP / EN) */}
+        {onChangeLang && (
+          <button
+            type="button"
+            onClick={() => onChangeLang(lang === 'JP' ? 'EN' : 'JP')}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[#002B49] transition-colors shrink-0 cursor-pointer"
+            title="言語切替 / Switch Language"
+          >
+            <span className={lang === 'JP' ? 'text-[#002B49]' : 'text-slate-400'}>JP</span>
+            <span className="text-slate-300">/</span>
+            <span className={lang === 'EN' ? 'text-[#002B49]' : 'text-slate-400'}>EN</span>
+          </button>
+        )}
 
         {/* Back to Corporate Portal Button */}
         {onBackToCorporate && (

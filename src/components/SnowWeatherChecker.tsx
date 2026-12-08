@@ -369,7 +369,7 @@ ${data.bessSiteNotes.map(n => `・[${n.severity}] ${n.title}: ${n.description}`)
             
             <p className="text-xs sm:text-sm text-slate-300 max-w-3xl leading-relaxed">
               日本国内のBESS（系統用蓄電所）および太陽光発電所設計に向け、建設省告示第1455号による自動計算値と特定行政庁公式規定値を瞬時に対照。
-              国土地理院DEM標高・真性海率（$r_s$）および気象庁AMeDAS毎正時実測値から設計積雪荷重条件を算定します。
+              国土地理院DEM標高・真性海率（rₛ）および気象庁AMeDAS毎正時実測値から設計積雪荷重条件を算定します。
             </p>
           </div>
 
@@ -680,7 +680,7 @@ ${data.bessSiteNotes.map(n => `・[${n.severity}] ${n.title}: ${n.description}`)
                 </div>
 
                 <div className="py-2 border-y border-slate-100">
-                  <span className="text-xs text-slate-500 block">算定垂直積雪量 $d$</span>
+                  <span className="text-xs text-slate-500 block">算定垂直積雪量 d</span>
                   <div className="flex items-baseline gap-2 mt-1">
                     <span className="text-4xl sm:text-5xl font-mono font-black text-blue-900 tracking-tight">
                       {data.autoCalculation.calculatedDepthCm}

@@ -38,28 +38,32 @@ import { APP_IMAGES } from '../assets/images';
 import { SolnexaLogo } from './corporate/SolnexaLogo';
 
 export type QuickToolId =
-  | 'snow-weather'
-  | 'bess-fire-safety'
-  | 'jis-wind-load'
   | 'bess-curtailment'
+  | 'grid-application'
+  | 'bess-fire-safety'
+  | 'snow-weather'
+  | 'jis-wind-load'
   | 'kyokuto-vdrop'
-  | 'circuit-vdrop'
-  | 'pv-string-check'
-  | 'current-calc'
-  | 'isijp-conduit'
-  | 'cable-selection'
-  | 'pv-pcs-cable'
-  | 'transformer-sizing';
+  | 'circuit-vdrop';
 
 export const QUICK_TOOLS_SIDEBAR_ITEMS = [
   {
-    id: 'snow-weather' as QuickToolId,
-    name: '積雪・気象条件 (告示1455号)',
-    en: 'Snow & Weather',
-    icon: CloudSnow,
-    badge: '無料',
+    id: 'bess-curtailment' as QuickToolId,
+    name: 'BESS収益＆JEPX試算 (Pro)',
+    en: 'JEPX & BESS ROI 2026',
+    icon: TrendingUp,
+    badge: '主力',
     isMember: false,
-    iconBg: 'text-sky-600 bg-sky-50'
+    iconBg: 'text-emerald-600 bg-emerald-50'
+  },
+  {
+    id: 'grid-application' as QuickToolId,
+    name: '電力申請 単線・配置図作成',
+    en: 'Tansen & Haichi Studio',
+    icon: GitFork,
+    badge: 'NEW',
+    isMember: false,
+    iconBg: 'text-blue-600 bg-blue-50'
   },
   {
     id: 'bess-fire-safety' as QuickToolId,
@@ -71,6 +75,15 @@ export const QUICK_TOOLS_SIDEBAR_ITEMS = [
     iconBg: 'text-rose-600 bg-rose-50'
   },
   {
+    id: 'snow-weather' as QuickToolId,
+    name: '積雪・気象条件 (告示1455号)',
+    en: 'Snow & Weather',
+    icon: CloudSnow,
+    badge: '無料',
+    isMember: false,
+    iconBg: 'text-sky-600 bg-sky-50'
+  },
+  {
     id: 'jis-wind-load' as QuickToolId,
     name: 'JIS 架台風圧・杭引抜力',
     en: 'JIS Wind & Pile',
@@ -80,69 +93,14 @@ export const QUICK_TOOLS_SIDEBAR_ITEMS = [
     iconBg: 'text-teal-600 bg-teal-50'
   },
   {
-    id: 'bess-curtailment' as QuickToolId,
-    name: '出力制御＆JEPX収益試算',
-    en: 'Curtailment & JEPX',
-    icon: TrendingUp,
-    badge: '無料',
-    isMember: false,
-    iconBg: 'text-emerald-600 bg-emerald-50'
-  },
-  {
     id: 'kyokuto-vdrop' as QuickToolId,
     alias: ['circuit-vdrop'] as QuickToolId[],
-    name: '極東電線 電圧降下',
+    name: '極東電線 電圧降下・配線',
     en: 'Kyokuto Voltage Drop',
     icon: Activity,
     badge: '無料',
     isMember: false,
     iconBg: 'text-amber-600 bg-amber-50'
-  },
-  {
-    id: 'pv-string-check' as QuickToolId,
-    name: 'PV ストリング検討',
-    en: 'PV String Check',
-    icon: Sliders,
-    badge: '無料',
-    isMember: false,
-    iconBg: 'text-indigo-600 bg-indigo-50'
-  },
-  {
-    id: 'current-calc' as QuickToolId,
-    name: '電流計算 & ブレーカ',
-    en: 'Current Calculation',
-    icon: Calculator,
-    badge: '無料',
-    isMember: false,
-    iconBg: 'text-emerald-600 bg-emerald-50'
-  },
-  {
-    id: 'isijp-conduit' as QuickToolId,
-    alias: ['cable-selection'] as QuickToolId[],
-    name: '電線管・配管選定',
-    en: 'ISIJP Conduit Sizing',
-    icon: Cable,
-    badge: '会員',
-    isMember: true,
-    iconBg: 'text-purple-600 bg-purple-50'
-  },
-  {
-    id: 'pv-pcs-cable' as QuickToolId,
-    name: 'PV-PCS 配線設計',
-    en: 'PV-PCS Cable Design',
-    icon: Zap,
-    badge: '会員',
-    isMember: true,
-    iconBg: 'text-blue-600 bg-blue-50'
-  },
-  {
-    id: 'transformer-sizing' as QuickToolId,
-    name: '変圧器容量選定',
-    en: 'Transformer Sizing',
-    icon: Boxes,
-    badge: '会員',
-    isMember: true,
-    iconBg: 'text-rose-600 bg-rose-50'
   }
 ];
 
@@ -193,21 +151,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isMobileOpen,
   onMobileClose,
   onBackToCorporate,
-  activeQuickTool = 'snow-weather',
+  activeQuickTool = 'bess-curtailment',
   onSelectQuickTool
 }) => {
   const isWorkspaceMode = activeTab === 'workspace';
 
-  // Global Platform Navigation Items (Screen 1 & 6)
+  // Streamlined Global Platform Navigation (Zero dead/404 pages)
   const globalNavItems = [
-    { id: 'dashboard' as ActiveTab, label: 'ホーム', jp: 'ホーム', icon: Home },
-    { id: 'quick-engineering' as ActiveTab, label: 'クイック設計ツール', jp: 'クイック設計', icon: Zap },
-    { id: 'projects' as ActiveTab, label: 'プロジェクト一覧', jp: 'プロジェクト', icon: FolderGit2 },
-    { id: 'library' as ActiveTab, label: '機器データベース', jp: '機器ライブラリ', icon: Cpu },
-    { id: 'cables' as ActiveTab, label: 'JISケーブル規格', jp: 'ケーブル規格', icon: Cable },
-    { id: 'datasheets' as ActiveTab, label: '仕様書データAI解析', jp: '仕様書データ', icon: Database },
-    { id: 'price-book' as ActiveTab, label: '積算価格マスタ', jp: '価格マスタ', icon: CreditCard },
-    { id: 'settings' as ActiveTab, label: 'システム設定', jp: '設定', icon: Settings }
+    { id: 'quick-engineering' as ActiveTab, label: '設計・申請ツール', jp: '6ツール', icon: Zap },
+    { id: 'dashboard' as ActiveTab, label: 'ホーム概要', jp: 'ダッシュボード', icon: Home },
+    { id: 'workspace' as ActiveTab, label: 'モデル案件設計', jp: 'ワークスペース', icon: FolderGit2 }
   ];
 
   // Project Workspace Navigation Sections - tailored for Solar PV vs BESS

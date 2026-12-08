@@ -51,6 +51,8 @@ export type CorporateTab =
 
 interface CorporateHeaderProps {
   currentTab: CorporateTab | 'tools-workspace';
+  lang?: 'JP' | 'EN';
+  onChangeLang?: (lang: 'JP' | 'EN') => void;
   onNavigateTab: (tab: CorporateTab, subTab?: string) => void;
   onOpenEngineeringTools: () => void;
   onOpenEngineeringTool?: (view: any, projectId?: string) => void;
@@ -67,6 +69,8 @@ interface CorporateHeaderProps {
 
 export const CorporateHeader: React.FC<CorporateHeaderProps> = ({
   currentTab,
+  lang: propLang,
+  onChangeLang,
   onNavigateTab,
   onOpenEngineeringTools,
   onOpenEngineeringTool,
@@ -84,7 +88,12 @@ export const CorporateHeader: React.FC<CorporateHeaderProps> = ({
   const [isRecruitModalOpen, setIsRecruitModalOpen] = useState(false);
   const [isCatalogModalOpen, setIsCatalogModalOpen] = useState(false);
   const [isPartnerModalOpen, setIsPartnerModalOpen] = useState(false);
-  const [activeLang, setActiveLang] = useState<'JP' | 'EN'>('JP');
+  const [localLang, setLocalLang] = useState<'JP' | 'EN'>('JP');
+  const activeLang = propLang || localLang;
+  const setActiveLang = (next: 'JP' | 'EN') => {
+    setLocalLang(next);
+    onChangeLang?.(next);
+  };
   const [downloadSuccess, setDownloadSuccess] = useState<string | null>(null);
 
   const openTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -231,14 +240,23 @@ export const CorporateHeader: React.FC<CorporateHeaderProps> = ({
     }
   };
 
-  const navMenuItems = [
-    { id: 'solutions', label: 'ソリューション', hasPopup: true },
-    { id: 'products', label: '製品カタログ', hasPopup: false },
-    { id: 'works', label: '導入実績', hasPopup: true },
-    { id: 'knowledge', label: '技術ナレッジ', hasPopup: false },
-    { id: 'tools', label: '設計ツール', isTools: true, hasPopup: true },
-    { id: 'company', label: '企業情報', hasPopup: true },
-  ];
+  const navMenuItems = activeLang === 'EN'
+    ? [
+        { id: 'solutions', label: 'Solutions', hasPopup: true },
+        { id: 'products', label: 'Catalog', hasPopup: false },
+        { id: 'works', label: 'Projects', hasPopup: true },
+        { id: 'knowledge', label: 'Knowledge', hasPopup: false },
+        { id: 'tools', label: 'BESS Tools', isTools: true, hasPopup: true },
+        { id: 'company', label: 'Company', hasPopup: true },
+      ]
+    : [
+        { id: 'solutions', label: 'ソリューション', hasPopup: true },
+        { id: 'products', label: '製品カタログ', hasPopup: false },
+        { id: 'works', label: '導入実績', hasPopup: true },
+        { id: 'knowledge', label: '技術ナレッジ', hasPopup: false },
+        { id: 'tools', label: '設計・申請ツール', isTools: true, hasPopup: true },
+        { id: 'company', label: '企業情報', hasPopup: true },
+      ];
 
   return (
     <motion.header 
@@ -737,86 +755,91 @@ export const CorporateHeader: React.FC<CorporateHeaderProps> = ({
                       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3.5">
                         <motion.div
                           variants={megaMenuItemVariants}
-                          onClick={() => handleLaunchSpecificTool('snow-weather')}
-                          className="p-3.5 rounded-lg border-2 border-blue-500/40 bg-blue-50/30 hover:border-blue-600 hover:bg-blue-50/70 transition-all cursor-pointer space-y-2 group shadow-2xs"
+                          onClick={() => handleLaunchSpecificTool('bess-curtailment')}
+                          className="p-3.5 rounded-lg border-2 border-emerald-500/50 bg-emerald-50/40 hover:border-emerald-600 hover:bg-emerald-50/80 transition-all cursor-pointer space-y-2 group shadow-2xs"
                         >
-                          <div className="w-8 h-8 rounded bg-blue-600 text-white flex items-center justify-center group-hover:scale-105 transition-transform shadow-xs">
-                            <CloudSnow className="w-4 h-4" />
+                          <div className="w-8 h-8 rounded bg-emerald-600 text-white flex items-center justify-center group-hover:scale-105 transition-transform shadow-xs">
+                            <BatteryCharging className="w-4 h-4" />
                           </div>
                           <div className="flex items-center gap-1.5">
                             <h4 className="text-xs font-bold text-[#002B49] group-hover:text-[#d81a28] transition-colors">
-                              積雪・気象条件チェック
+                              BESS収益＆JEPX試算
+                            </h4>
+                            <span className="text-[9px] font-bold bg-emerald-600 text-white px-1 py-0.2 rounded-xs">
+                              PRO
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 line-clamp-2 leading-relaxed">
+                            全国9エリア・JEPX実測CSV読込・3市場20年DCF＆感度分析。
+                          </p>
+                        </motion.div>
+
+                        <motion.div
+                          variants={megaMenuItemVariants}
+                          onClick={() => handleLaunchSpecificTool('grid-application')}
+                          className="p-3.5 rounded-lg border-2 border-blue-500/40 bg-blue-50/30 hover:border-blue-600 hover:bg-blue-50/70 transition-all cursor-pointer space-y-2 group shadow-2xs"
+                        >
+                          <div className="w-8 h-8 rounded bg-blue-600 text-white flex items-center justify-center group-hover:scale-105 transition-transform shadow-xs">
+                            <Layers className="w-4 h-4" />
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <h4 className="text-xs font-bold text-[#002B49] group-hover:text-[#d81a28] transition-colors">
+                              電力申請 単線・配置図
                             </h4>
                             <span className="text-[9px] font-bold bg-[#d81a28] text-white px-1 py-0.2 rounded-xs">
                               NEW
                             </span>
                           </div>
                           <p className="text-[11px] text-slate-600 line-clamp-2 leading-relaxed">
-                            建設省告示第1455号×自治体公式値×気象庁AMeDASハイブリッド解析。
+                            高圧6.6kV/特高66kV 単線結線図(SLD)＆消防3m配置図をWeb自動生成。
                           </p>
                         </motion.div>
 
                         <motion.div
                           variants={megaMenuItemVariants}
-                          onClick={() => handleLaunchSpecificTool('cable-voltage-drop')}
+                          onClick={() => handleLaunchSpecificTool('bess-fire-safety')}
                           className="p-3.5 rounded-lg border border-slate-200 hover:border-[#002B49] hover:bg-slate-50/50 transition-all cursor-pointer space-y-2 group"
                         >
-                          <div className="w-8 h-8 rounded bg-blue-50 text-[#002B49] flex items-center justify-center group-hover:bg-[#002B49] group-hover:text-white transition-colors">
+                          <div className="w-8 h-8 rounded bg-rose-50 text-rose-700 flex items-center justify-center group-hover:bg-rose-600 group-hover:text-white transition-colors">
+                            <ShieldCheck className="w-4 h-4" />
+                          </div>
+                          <h4 className="text-xs font-semibold text-[#002B49] group-hover:text-[#d81a28] transition-colors">
+                            BESS 消防法・離隔判定
+                          </h4>
+                          <p className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed">
+                            保有空地3m・4,800kWh基準・耐火壁緩和措置を自動判定。
+                          </p>
+                        </motion.div>
+
+                        <motion.div
+                          variants={megaMenuItemVariants}
+                          onClick={() => handleLaunchSpecificTool('snow-weather')}
+                          className="p-3.5 rounded-lg border border-slate-200 hover:border-[#002B49] hover:bg-slate-50/50 transition-all cursor-pointer space-y-2 group"
+                        >
+                          <div className="w-8 h-8 rounded bg-sky-50 text-sky-700 flex items-center justify-center group-hover:bg-sky-600 group-hover:text-white transition-colors">
+                            <CloudSnow className="w-4 h-4" />
+                          </div>
+                          <h4 className="text-xs font-semibold text-[#002B49] group-hover:text-[#d81a28] transition-colors">
+                            積雪・気象条件 (1455号)
+                          </h4>
+                          <p className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed">
+                            建設省告示第1455号×自治体公式値×気象庁AMeDAS解析。
+                          </p>
+                        </motion.div>
+
+                        <motion.div
+                          variants={megaMenuItemVariants}
+                          onClick={() => handleLaunchSpecificTool('kyokuto-vdrop')}
+                          className="p-3.5 rounded-lg border border-slate-200 hover:border-[#002B49] hover:bg-slate-50/50 transition-all cursor-pointer space-y-2 group"
+                        >
+                          <div className="w-8 h-8 rounded bg-amber-50 text-amber-700 flex items-center justify-center group-hover:bg-amber-600 group-hover:text-white transition-colors">
                             <Calculator className="w-4 h-4" />
                           </div>
                           <h4 className="text-xs font-semibold text-[#002B49] group-hover:text-[#d81a28] transition-colors">
-                            幹線ケーブル・電圧降下計算
+                            極東電線 電圧降下計算
                           </h4>
                           <p className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed">
-                            JIS C 3605規格完全準拠。許容電流低減係数・最適サイズ選定。
-                          </p>
-                        </motion.div>
-
-                        <motion.div
-                          variants={megaMenuItemVariants}
-                          onClick={() => handleLaunchSpecificTool('string-design')}
-                          className="p-4 rounded-lg border border-slate-200 hover:border-[#002B49] hover:bg-slate-50/50 transition-all cursor-pointer space-y-2 group"
-                        >
-                          <div className="w-8 h-8 rounded bg-blue-50 text-[#002B49] flex items-center justify-center group-hover:bg-[#002B49] group-hover:text-white transition-colors">
-                            <Layers className="w-4 h-4" />
-                          </div>
-                          <h4 className="text-xs font-semibold text-[#002B49] group-hover:text-[#d81a28] transition-colors">
-                            PVアレイ最適ストリング設計
-                          </h4>
-                          <p className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed">
-                            低温開放電圧チェック（-10℃〜-20℃）、MPPT最適化。
-                          </p>
-                        </motion.div>
-
-                        <motion.div
-                          variants={megaMenuItemVariants}
-                          onClick={() => handleLaunchSpecificTool('quotation')}
-                          className="p-4 rounded-lg border border-slate-200 hover:border-[#002B49] hover:bg-slate-50/50 transition-all cursor-pointer space-y-2 group"
-                        >
-                          <div className="w-8 h-8 rounded bg-blue-50 text-[#002B49] flex items-center justify-center group-hover:bg-[#002B49] group-hover:text-white transition-colors">
-                            <FileSpreadsheet className="w-4 h-4" />
-                          </div>
-                          <h4 className="text-xs font-semibold text-[#002B49] group-hover:text-[#d81a28] transition-colors">
-                            概算工費積算・BOQ見積出力
-                          </h4>
-                          <p className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed">
-                            特別高圧・高圧変電所機器積算および標準見積書Excel出力。
-                          </p>
-                        </motion.div>
-
-                        <motion.div
-                          variants={megaMenuItemVariants}
-                          onClick={() => handleLaunchSpecificTool('pcs')}
-                          className="p-4 rounded-lg border border-slate-200 hover:border-[#002B49] hover:bg-slate-50/50 transition-all cursor-pointer space-y-2 group"
-                        >
-                          <div className="w-8 h-8 rounded bg-blue-50 text-[#002B49] flex items-center justify-center group-hover:bg-[#002B49] group-hover:text-white transition-colors">
-                            <BatteryCharging className="w-4 h-4" />
-                          </div>
-                          <h4 className="text-xs font-semibold text-[#002B49] group-hover:text-[#d81a28] transition-colors">
-                            BESS充放電プロファイル解析
-                          </h4>
-                          <p className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed">
-                            Cレート、SoC最適域、消防法告示第2号3m離隔シミュレーション。
+                            JIS C 3605全15サイズ比較・許容電流・20年送電ロス算出。
                           </p>
                         </motion.div>
                       </div>

@@ -38,9 +38,10 @@ import { ChatBotWidget } from './components/corporate/ChatBotWidget';
 export default function App() {
   // Top-level mode: 'corporate' (Portal website) vs 'engineering' (Comprehensive Design Workspace)
   const [portalMode, setPortalMode] = useState<'corporate' | 'engineering'>('corporate');
+  const [lang, setLang] = useState<'JP' | 'EN'>('JP');
   const [corporateTab, setCorporateTab] = useState<CorporateTab>('home');
   const [companySubTab, setCompanySubTab] = useState<CompanySubTab>('overview');
-  const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('quick-engineering');
   const [activeProjectId, setActiveProjectId] = useState<string>('proj-chiba-solar');
   const [projectSubView, setProjectSubView] = useState<ProjectSubView>('overview');
   
@@ -112,24 +113,41 @@ export default function App() {
   };
 
   const [quickToolInitialTab, setQuickToolInitialTab] = useState<
-    | 'snow-weather'
-    | 'bess-fire-safety'
-    | 'jis-wind-load'
     | 'bess-curtailment'
+    | 'grid-application'
+    | 'bess-fire-safety'
+    | 'snow-weather'
+    | 'jis-wind-load'
     | 'kyokuto-vdrop'
-    | 'isijp-conduit'
-    | 'pv-pcs-cable'
     | 'circuit-vdrop'
-    | 'cable-selection'
-    | 'current-calc'
-    | 'transformer-sizing'
-    | 'pv-string-check'
-  >('snow-weather');
+  >('bess-curtailment');
 
   const handleOpenEngineeringTool = (view: any, projectId: string = 'proj-chiba-solar') => {
     setActiveProjectId(projectId);
-    if (view === 'snow-weather') {
-      setQuickToolInitialTab('snow-weather');
+    const quickTools = [
+      'bess-curtailment',
+      'grid-application',
+      'bess-fire-safety',
+      'snow-weather',
+      'jis-wind-load',
+      'kyokuto-vdrop',
+      'circuit-vdrop'
+    ];
+    if (quickTools.includes(view)) {
+      setQuickToolInitialTab(view);
+      setActiveTab('quick-engineering');
+      setPortalMode('engineering');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (view === 'overview' || view === 'bess-storage' || view === 'cable-voltage-drop') {
+      setQuickToolInitialTab(
+        view === 'bess-storage'
+          ? 'bess-curtailment'
+          : view === 'cable-voltage-drop'
+          ? 'kyokuto-vdrop'
+          : 'bess-curtailment'
+      );
       setActiveTab('quick-engineering');
       setPortalMode('engineering');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -267,10 +285,12 @@ export default function App() {
         {/* Corporate Global Header */}
         <CorporateHeader
           currentTab={corporateTab}
+          lang={lang}
+          onChangeLang={setLang}
           onNavigateTab={handleNavigateCorporate}
           onOpenEngineeringTools={() => {
             setPortalMode('engineering');
-            setActiveTab('dashboard');
+            setActiveTab('quick-engineering');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           onOpenEngineeringTool={handleOpenEngineeringTool}
@@ -305,10 +325,11 @@ export default function App() {
             >
               {corporateTab === 'home' && (
                 <CorporateHomeView
+                  lang={lang}
                   onNavigateTab={handleNavigateCorporate}
                   onOpenEngineeringTools={() => {
                     setPortalMode('engineering');
-                    setActiveTab('dashboard');
+                    setActiveTab('quick-engineering');
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
                   onOpenEngineeringTool={handleOpenEngineeringTool}
@@ -545,6 +566,8 @@ export default function App() {
         <Header
           activeTab={activeTab}
           onSelectTab={setActiveTab}
+          lang={lang}
+          onChangeLang={setLang}
           projectName="Chiba Factory Solar"
           activeProjectSubView={projectSubView}
           onSelectProjectSubView={setProjectSubView}
@@ -631,6 +654,7 @@ export default function App() {
                   activeSubTab={quickToolInitialTab}
                   onSelectSubTab={setQuickToolInitialTab}
                   initialSubTab={quickToolInitialTab}
+                  lang={lang}
                   onOpenProject={id => handleOpenProject(id, 'overview')}
                   onSaveToProject={(calc) => {
                     handleOpenProject('proj-chiba-solar', 'cable-voltage-drop');

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+﻿import React, { useState, useMemo, useEffect } from 'react';
 import {
   Zap,
   Activity,
@@ -38,14 +38,15 @@ import {
   Home,
   ShieldAlert,
   Wind,
-  TrendingUp
+  TrendingUp,
+  GitFork
 } from 'lucide-react';
 import { Project } from '../types';
-import { ConduitSizingCalculator } from './ConduitSizingCalculator';
 import { SnowWeatherChecker } from './SnowWeatherChecker';
 import { BessFireSafetyCalculator } from './BessFireSafetyCalculator';
 import { JisWindLoadCalculator } from './JisWindLoadCalculator';
 import { BessCurtailmentRevenueCalculator } from './BessCurtailmentRevenueCalculator';
+import { GridApplicationStudio } from './GridApplicationStudio';
 import {
   calculateKyokutoVoltageDrop,
   evaluateAllJisCableCandidates,
@@ -54,18 +55,13 @@ import {
 } from '../utils/japaneseStandards';
 
 export type QuickToolTab =
-  | 'snow-weather'
-  | 'bess-fire-safety'
-  | 'jis-wind-load'
   | 'bess-curtailment'
+  | 'grid-application'
+  | 'bess-fire-safety'
+  | 'snow-weather'
+  | 'jis-wind-load'
   | 'kyokuto-vdrop'
-  | 'isijp-conduit'
-  | 'pv-pcs-cable'
-  | 'circuit-vdrop'
-  | 'cable-selection'
-  | 'current-calc'
-  | 'transformer-sizing'
-  | 'pv-string-check';
+  | 'circuit-vdrop';
 
 interface QuickEngineeringTabProps {
   onSaveToProject?: (calcData: any) => void;
@@ -75,6 +71,7 @@ interface QuickEngineeringTabProps {
   initialSubTab?: QuickToolTab;
   activeSubTab?: QuickToolTab;
   onSelectSubTab?: (tab: QuickToolTab) => void;
+  lang?: 'JP' | 'EN';
 }
 
 export interface QuickToolMeta {
@@ -94,136 +91,83 @@ export interface QuickToolMeta {
 
 export const QUICK_ENGINEERING_TOOLS: QuickToolMeta[] = [
   {
-    id: 'snow-weather',
-    titleEn: 'Snow & Weather Checker',
-    titleJa: '積雪・気象条件 (告示1455号)',
-    badge: '無料 即時解析',
+    id: 'bess-curtailment',
+    titleEn: 'Japan Grid BESS ROI & JEPX Simulator (2026)',
+    titleJa: '系統用・FIP BESS 収益＆JEPXアービトラージ試算 (Pro)',
+    badge: '主力 Pro',
     badgeType: 'free',
-    icon: CloudSnow,
-    accentColor: 'text-sky-600 bg-sky-100 border-sky-200',
-    cardBorder: 'hover:border-sky-400',
-    desc: '建設省告示第1455号による自動計算値（d = α×ls + β×rs + γ）と特定行政庁公式規定値（垂直積雪量）を瞬時に対照。海率rs幾何計算・AMeDAS実況・7日間予報・BESS留意事項。',
-    standard: '建設省告示第1455号 / 建築基準法施行令第86条第3項',
-    outputHighlights: ['垂直積雪量(cm)', '海率rs幾何計算', 'AMeDAS実況', '凍結注意']
+    icon: TrendingUp,
+    accentColor: 'text-emerald-600 bg-emerald-100 border-emerald-200',
+    cardBorder: 'hover:border-emerald-400',
+    desc: '全国9電力エリア対応。JEPX公式30分CSVバックテスト（17,520コマ）、3市場スタッキング、託送料金・アグリゲーター費・SII補助金・2026年10%保証金ルール・20年DCF Excel出力・感度分析を統合。',
+    standard: '経産省2026年制度 / 広域機関(OCCTO) / JEPXスポット・容量・需給調整市場',
+    outputHighlights: ['JEPX CSV実測計算', '20年DCF & IRR', '感度分析3×3', 'Excel CSV出力']
+  },
+  {
+    id: 'grid-application',
+    titleEn: 'Grid Application: Tansen (SLD) & Haichi (Layout)',
+    titleJa: '電力申請 単線結線図(単線)・機器配置図(配置) 作成',
+    badge: 'NEW',
+    badgeType: 'free',
+    icon: GitFork,
+    accentColor: 'text-blue-600 bg-blue-100 border-blue-200',
+    cardBorder: 'hover:border-blue-400',
+    desc: '高圧6.6kV・特別高圧66kVの接続検討・消防事前協議向け「単線結線図（JIS記号・保護継電器表・図面枠付）」および「機器配置図（保有空地3m自動判定・寸法線付）」をWeb上で即時作図＆SVG/PNG出力。',
+    standard: '系統連系規程 JEAC 9701 / 消防法政令第19条 / 電気事業法第48条',
+    outputHighlights: ['単線結線図(SLD)', '機器配置図(配置)', '保有空地3m判定', 'SVG/PNG/PDF出力']
   },
   {
     id: 'bess-fire-safety',
     titleEn: 'BESS Fire Safety & Separation',
     titleJa: 'BESS 消防法・離隔距離判定',
-    badge: '無料 即時判定',
+    badge: '無料',
     badgeType: 'free',
     icon: ShieldAlert,
     accentColor: 'text-rose-600 bg-rose-100 border-rose-200',
     cardBorder: 'hover:border-rose-400',
-    desc: '消防法政令第19条および市町村火災予防条例準拠。4,800kWh基準、敷地境界3m離隔、隣接建物離隔、コンテナ間隔、耐火壁（コンクリート100mm等）緩和措置、消火設備要件を自動判定。',
+    desc: '消防法政令第19条および市町村火災予防条例準拠。4,800kWh基準、敷地境界3m離隔、隣接建物離隔、コンテナ間隔、耐火壁緩和措置、消火設備要件を自動判定。',
     standard: '消防法政令第19条 / 消防危第2号 / 市町村火災予防条例',
-    outputHighlights: ['保有空地3m判定', '4,800kWh基準判定', '耐火壁緩和措置', '消防署事前協議優先度']
+    outputHighlights: ['保有空地3m判定', '4,800kWh基準判定', '耐火壁緩和措置', '消防署事前協議']
+  },
+  {
+    id: 'snow-weather',
+    titleEn: 'Snow & Weather Checker (MLIT 1455)',
+    titleJa: '積雪・気象条件 (告示1455号)',
+    badge: '無料',
+    badgeType: 'free',
+    icon: CloudSnow,
+    accentColor: 'text-sky-600 bg-sky-100 border-sky-200',
+    cardBorder: 'hover:border-sky-400',
+    desc: '建設省告示第1455号による自動計算値（d = α×ls + β×rs + γ）と特定行政庁公式規定値（垂直積雪量）を瞬時に対照。AMeDAS実況・BESS凍結留意事項を確認。',
+    standard: '建設省告示第1455号 / 建築基準法施行令第86条第3項',
+    outputHighlights: ['垂直積雪量(cm)', '海率rs幾何計算', 'AMeDAS実況', '凍結注意']
   },
   {
     id: 'jis-wind-load',
     titleEn: 'JIS C 8955 Wind Load & Pile Pullout',
     titleJa: 'JIS C 8955 架台風圧・杭引抜力',
-    badge: '無料 即時計算',
+    badge: '無料',
     badgeType: 'free',
     icon: Wind,
     accentColor: 'text-teal-600 bg-teal-100 border-teal-200',
     cardBorder: 'hover:border-teal-400',
-    desc: 'JIS C 8955:2017および建設省告示第1454号準拠。基準風速V0（全国30〜46m/s）、地表面粗度区分、アレイ傾斜角、風力係数Cwから設計風圧荷重qおよびスクリュー杭・基礎引抜耐力を即座に照査。',
+    desc: 'JIS C 8955:2017および建設省告示第1454号準拠。基準風速V₀、地表面粗度区分、アレイ傾斜角から設計風圧荷重qおよびスクリュー杭・基礎引抜耐力を照査。',
     standard: 'JIS C 8955:2017 / 建設省告示第1454号 / 建築基準法施行令第87条',
     outputHighlights: ['風力係数Cw(正/負圧)', '設計速度圧q(N/m²)', '杭引抜安全率FS', '告示1454号準拠']
   },
   {
-    id: 'bess-curtailment',
-    titleEn: 'BESS Curtailment & JEPX Revenue',
-    titleJa: '出力制御回避＆JEPX収益試算',
-    badge: '無料 即時試算',
-    badgeType: 'free',
-    icon: TrendingUp,
-    accentColor: 'text-emerald-600 bg-emerald-100 border-emerald-200',
-    cardBorder: 'hover:border-emerald-400',
-    desc: '各電力エリア（九州・東北等）の出力制御率（10〜18%）およびJEPXスポット市場（0.01円充電〜夕方ピーク放電）に基づく収益スタッキング（余剰回避・価格差益・容量市場・需給調整市場）とIRR・回収年数を瞬時算出。',
-    standard: '経済産業省 審議会資料 / 広域機関(OCCTO)連系ルール / JEPX市場',
-    outputHighlights: ['年間増収額(万円)', '出力制御回避率(%)', 'プロジェクトIRR(%)', '20年回収シミュレーション']
-  },
-  {
     id: 'kyokuto-vdrop',
     alias: ['circuit-vdrop'],
-    titleEn: 'Kyokuto Voltage Drop',
-    titleJa: '極東電線 電圧降下計算',
+    titleEn: 'Kyokuto Voltage Drop & JIS Cable Sizing',
+    titleJa: '極東電線 電圧降下・ケーブル選定',
     badge: '無料',
     badgeType: 'free',
     icon: Activity,
     accentColor: 'text-amber-600 bg-amber-100 border-amber-200',
     cardBorder: 'hover:border-amber-400',
-    desc: '極東電線工業技術基準およびJIS C 3605規格準拠。単相・三相低圧電路における導体温度補正許容電流判定と電圧降下率（1%〜3%）を高速算出。',
-    standard: 'JIS C 3605 / 極東電線技術資料',
-    outputHighlights: ['電圧降下(V/%)', '許容電流(A)', 'JIS適合判定']
-  },
-  {
-    id: 'pv-string-check',
-    titleEn: 'PV String Check',
-    titleJa: 'PV ストリング検討',
-    badge: '無料',
-    badgeType: 'free',
-    icon: Sliders,
-    accentColor: 'text-indigo-600 bg-indigo-100 border-indigo-200',
-    cardBorder: 'hover:border-indigo-400',
-    desc: '計画地最低設計気温時における太陽電池モジュール開放電圧（Voc_max）を自動計算し、PCS最大許容入力電圧に対する適正直列モジュール数を検証。',
-    standard: 'JIS C 8955 / 電気設備技術基準',
-    outputHighlights: ['Voc_max(V)', '最適直列数(枚)', 'PCS許容入力判定']
-  },
-  {
-    id: 'current-calc',
-    titleEn: 'Current Calculation',
-    titleJa: '電流計算 & ブレーカ選定',
-    badge: '無料',
-    badgeType: 'free',
-    icon: Calculator,
-    accentColor: 'text-emerald-600 bg-emerald-100 border-emerald-200',
-    cardBorder: 'hover:border-emerald-400',
-    desc: '設備容量（kW/kVA）から単相・三相負荷電流を求め、JIS C 8305に基づく配線用遮断器（MCCB）の定格トリップ（AT）およびフレーム（AF）を自動選定。',
-    standard: 'JIS C 8305 / 内線規程第1375節',
-    outputHighlights: ['定格負荷電流(A)', '遮断器AT/AF', '安全率125%判定']
-  },
-  {
-    id: 'isijp-conduit',
-    alias: ['cable-selection'],
-    titleEn: 'ISIJP Conduit Sizing',
-    titleJa: '電線管・配管選定 (ISIJP)',
-    badge: '要無料登録',
-    badgeType: 'member',
-    icon: Cable,
-    accentColor: 'text-purple-600 bg-purple-100 border-purple-200',
-    cardBorder: 'hover:border-purple-400',
-    desc: '内線規程第3110節に基づく電線管占有率（同一電線管32%以下）を自動計算。厚鋼G管・薄鋼E管・硬質ビニルVE管・波付FEP管を即時サイジング。',
-    standard: '内線規程第3110節 / JIS C 8305',
-    outputHighlights: ['管占有率(%)', '最適呼び径(mm)', 'G/E/VE/FEP管']
-  },
-  {
-    id: 'pv-pcs-cable',
-    titleEn: 'PV - PCS Cable Design',
-    titleJa: 'PV - PCS 間配線設計',
-    badge: '要無料登録',
-    badgeType: 'member',
-    icon: Zap,
-    accentColor: 'text-blue-600 bg-blue-100 border-blue-200',
-    cardBorder: 'hover:border-blue-400',
-    desc: '接続箱・集電盤からPCS間の直流幹線ケーブル選定。JIS C 3605規格許容電流低減係数、周囲温度補正、埋設トレンチ熱抵抗を反映。',
-    standard: 'JIS C 3605 / JIS C 8955',
-    outputHighlights: ['幹線サイズ(sq)', '条数選定', '温度・埋設熱補正']
-  },
-  {
-    id: 'transformer-sizing',
-    titleEn: 'Transformer Sizing',
-    titleJa: '変圧器容量選定 (トランス)',
-    badge: '要無料登録',
-    badgeType: 'member',
-    icon: Boxes,
-    accentColor: 'text-rose-600 bg-rose-100 border-rose-200',
-    cardBorder: 'hover:border-rose-400',
-    desc: '太陽光発電所および系統用蓄電システム（BESS）の受電・連系用変圧器容量（kVA/MVA）を力率・需要率・インピーダンス整合に基づきサイジング。',
-    standard: 'JEC-2200 / 電気設備技術基準解釈',
-    outputHighlights: ['変圧器容量(kVA)', '特高・高圧区分', '力率自動補正']
+    desc: '極東電線工業技術基準およびJIS C 3605規格準拠。単相・三相・直流の6配電方式でJIS全15サイズの許容電流判定・電圧降下率・20年送電ロスを一括比較。',
+    standard: 'JIS C 3605 / 極東電線技術資料 / 内線規程第1310節',
+    outputHighlights: ['電圧降下(V/%)', '許容電流(A)', 'JIS全15サイズ比較']
   }
 ];
 
@@ -232,11 +176,12 @@ export const QuickEngineeringTab: React.FC<QuickEngineeringTabProps> = ({
   onOpenProject,
   isLoggedIn = false,
   onOpenLogin,
-  initialSubTab = 'snow-weather',
+  initialSubTab = 'bess-curtailment',
   activeSubTab: propActiveSubTab,
-  onSelectSubTab
+  onSelectSubTab,
+  lang = 'JP'
 }) => {
-  const [localActiveSubTab, setLocalActiveSubTab] = useState<QuickToolTab>(propActiveSubTab || initialSubTab || 'snow-weather');
+  const [localActiveSubTab, setLocalActiveSubTab] = useState<QuickToolTab>(propActiveSubTab || initialSubTab || 'bess-curtailment');
   const activeSubTab = propActiveSubTab || localActiveSubTab;
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -693,9 +638,9 @@ ${item.data ? Object.entries(item.data).map(([k, v]) => `  ・${k}: ${v}`).join(
 Tool: ${activeSubTab}
 Generated: ${new Date().toLocaleString()}
 Reference Project: ${pvPcsProject}
-System Voltage: ${activeSubTab === 'pv-pcs-cable' ? pvPcsDcVoltage : sysVoltage} V
-Calculated Current: ${activeSubTab === 'pv-pcs-cable' ? pvPcsCurrentA : calculatedCurrent} A
-Recommended Cable: ${activeSubTab === 'pv-pcs-cable' ? `${selectedCableSize} mm²` : `${recommendedCableCandidate.sizeSq} mm²`}
+System Voltage: ${sysVoltage} ${sysVoltageUnit}
+Calculated Current: ${calculatedCurrent} A
+Recommended Cable: ${recommendedCableCandidate.sizeSq} mm²
 Status: ${kyokutoResult.isCompliant ? 'PASS' : 'REVIEW'}
 Standard: JIS C 3605 / 極東電線 技術資料 / 内線規程
 =====================================================`;
@@ -743,7 +688,7 @@ Standard: JIS C 3605 / 極東電線 技術資料 / 内線規程
                 {activeToolMeta.badge}
               </span>
               <span className="text-[10px] text-slate-400 font-mono hidden sm:inline">
-                👈 左側サイドバーから7つのツールを瞬時に切替可能
+                👈 左側サイドバーから{QUICK_ENGINEERING_TOOLS.length}つの実務ツールを瞬時に切替可能
               </span>
             </div>
             <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight mt-1 flex items-center gap-2">
@@ -821,38 +766,6 @@ Standard: JIS C 3605 / 極東電線 技術資料 / 内線規程
         </div>
       </div>
 
-      {/* Member Gating Notice Bar */}
-      {!isLoggedIn && (activeSubTab === 'isijp-conduit' || activeSubTab === 'pv-pcs-cable' || activeSubTab === 'transformer-sizing') && (
-        <div className="bg-gradient-to-r from-amber-50 via-blue-50 to-amber-50 border border-amber-300/80 rounded-xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm animate-in fade-in">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-bold text-slate-900">
-                【無料会員限定機能】この高度解析ツールは無料アカウント登録で即座にご利用可能です
-              </p>
-              <p className="text-[11px] text-slate-600">
-                電線管占有率計算、トレンチ地中埋設補正、特高変圧器サイジング、CAD出力、プロジェクト保存が無制限に開放されます。
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-            <button
-              onClick={onOpenLogin}
-              className="w-full sm:w-auto px-4 py-2 bg-[#d81a28] hover:bg-[#b51420] text-white text-xs font-bold rounded-lg shadow-sm transition-all"
-            >
-              無料会員登録（30秒）
-            </button>
-            <button
-              onClick={onOpenLogin}
-              className="w-full sm:w-auto px-3 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg transition-colors"
-            >
-              ログイン
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* ========================================================= */}
       {/* 0. BESS SNOW & WEATHER CHECKER (積雪・気象条件チェック)   */}
@@ -886,594 +799,23 @@ Standard: JIS C 3605 / 極東電線 技術資料 / 内線規程
       )}
 
       {/* ========================================================= */}
-      {/* 0.3 BESS CURTAILMENT & JEPX REVENUE (出力制御回避・収益)   */}
+      {/* 0.3 BESS CURTAILMENT & JEPX REVENUE (主力 Pro 2026)        */}
       {/* ========================================================= */}
       {activeSubTab === 'bess-curtailment' && (
         <BessCurtailmentRevenueCalculator
           onOpenContact={onOpenLogin}
           isLoggedIn={isLoggedIn}
+          lang={lang}
         />
       )}
 
       {/* ========================================================= */}
-      {/* 1. PV - PCS CABLE DESIGN VIEW (Matching Image 6 directly) */}
+      {/* 0.4 GRID CONNECTION APPLICATION: TANSEN & HAICHI STUDIO   */}
       {/* ========================================================= */}
-      {activeSubTab === 'pv-pcs-cable' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* LEFT COLUMN: Project & Basic Parameters (Image 6 Left) */}
-          <div className="lg:col-span-4 bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-5">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">Project &amp; Basic Parameters</h2>
-              <p className="text-[11px] text-slate-500">プロジェクト情報・基本条件</p>
-            </div>
-
-            {/* Project Select */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700 flex justify-between">
-                <span>Project / 設置場所</span>
-              </label>
-              <select
-                value={pvPcsProject}
-                onChange={e => setPvPcsProject(e.target.value)}
-                className="w-full text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-800 focus:ring-2 focus:ring-blue-500 outline-hidden"
-              >
-                <option>Chiba 1MW Solar — Reference Engineering</option>
-                <option>Saitama 2MW / 8.146MWh BESS — Reference Engineering</option>
-                <option>Manual Input (スタンドアロン計算)</option>
-              </select>
-            </div>
-
-            {/* Location */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700">Location / 設置場所</label>
-              <div className="flex items-center space-x-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-                <Building className="w-3.5 h-3.5 text-blue-600" />
-                <span>{pvPcsLocation}</span>
-              </div>
-            </div>
-
-            {/* System Type Toggle */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700">System Type / システム種別</label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPvPcsSystemType('PV_TO_PCS')}
-                  className={`py-2 text-xs font-semibold rounded-lg border transition-all ${
-                    pvPcsSystemType === 'PV_TO_PCS'
-                      ? 'bg-blue-600 text-white border-blue-600'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  PV to PCS
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPvPcsSystemType('PCS_TO_GRID')}
-                  className={`py-2 text-xs font-semibold rounded-lg border transition-all ${
-                    pvPcsSystemType === 'PCS_TO_GRID'
-                      ? 'bg-blue-600 text-white border-blue-600'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  PCS to Grid
-                </button>
-              </div>
-            </div>
-
-            {/* Electrical Parameters */}
-            <div className="pt-3 border-t border-slate-100 space-y-3">
-              <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                Electrical Parameters
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">DC Voltage (V) / 直流電圧</label>
-                  <input
-                    type="number"
-                    value={pvPcsDcVoltage}
-                    onChange={e => setPvPcsDcVoltage(Number(e.target.value))}
-                    className="w-full text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-900"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">Power (kW) / 設計電力</label>
-                  <input
-                    type="number"
-                    value={pvPcsPowerKw}
-                    onChange={e => setPvPcsPowerKw(Number(e.target.value))}
-                    className="w-full text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600">
-                  Current (A) / 電流 (自動計算)
-                </label>
-                <div className="w-full text-xs font-bold font-mono bg-blue-50 text-blue-900 border border-blue-100 rounded-lg px-3 py-2 flex justify-between items-center">
-                  <span>{pvPcsCurrentA.toFixed(1)} A</span>
-                  <span className="text-[10px] font-normal text-blue-600">P / V</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Installation Parameters */}
-            <div className="pt-3 border-t border-slate-100 space-y-3">
-              <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                Installation Parameters
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600">Installation Method / 設置方法</label>
-                <select
-                  value={pvPcsInstallMethod}
-                  onChange={e => setPvPcsInstallMethod(e.target.value)}
-                  className="w-full text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-800"
-                >
-                  <option>Underground (Trench)</option>
-                  <option>Cable Tray (Perforated)</option>
-                  <option>Conduit in ground (地中埋設管)</option>
-                  <option>Direct Buried (直埋設)</option>
-                  <option>Free Air (気中)</option>
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">Route Length (one way) / 配線長 (片道)</label>
-                  <div className="relative">
-                    <input
-                      type="number"
-                      value={pvPcsRouteLength}
-                      onChange={e => setPvPcsRouteLength(Number(e.target.value))}
-                      className="w-full text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 pr-8 text-slate-900"
-                    />
-                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
-                      m
-                    </span>
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">Ambient Temp / 周囲温度</label>
-                  <div className="relative">
-                    <input
-                      type="number"
-                      value={pvPcsAmbientTemp}
-                      onChange={e => setPvPcsAmbientTemp(Number(e.target.value))}
-                      className="w-full text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 pr-8 text-slate-900"
-                    />
-                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
-                      °C
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600">Parallel Circuits / 並列回路数</label>
-                <select
-                  value={pvPcsParallelRuns}
-                  onChange={e => setPvPcsParallelRuns(Number(e.target.value))}
-                  className="w-full text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-800"
-                >
-                  <option value={1}>1 run (単条)</option>
-                  <option value={2}>2 runs (2並列)</option>
-                  <option value={3}>3 runs (3並列)</option>
-                  <option value={4}>4 runs (4並列)</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Conductor & Safety */}
-            <div className="pt-3 border-t border-slate-100 space-y-3">
-              <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                Conductor &amp; Safety
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600">Conductor Material / 導体材料</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPvPcsConductor('COPPER')}
-                    className={`py-1.5 text-xs font-semibold rounded-lg border transition-all ${
-                      pvPcsConductor === 'COPPER'
-                        ? 'bg-blue-600 text-white border-blue-600'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    Copper (Cu)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPvPcsConductor('ALUMINUM')}
-                    className={`py-1.5 text-xs font-semibold rounded-lg border transition-all ${
-                      pvPcsConductor === 'ALUMINUM'
-                        ? 'bg-blue-600 text-white border-blue-600'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    Aluminum (Al)
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">Safety Factor (Ampacity) / 許容電流係数</label>
-                  <input
-                    type="number"
-                    step="0.05"
-                    value={pvPcsSafetyAmpacity}
-                    onChange={e => setPvPcsSafetyAmpacity(Number(e.target.value))}
-                    className="w-full text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-900"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">VDrop Limit (%) / 許容降下</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={pvPcsSafetyVDropLimit}
-                    onChange={e => setPvPcsSafetyVDropLimit(Number(e.target.value))}
-                    className="w-full text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-900"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Bottom Actions */}
-            <div className="flex items-center space-x-2 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setPvPcsDcVoltage(1000);
-                  setPvPcsPowerKw(1000);
-                  setPvPcsRouteLength(300);
-                  setPvPcsAmbientTemp(25);
-                  setPvPcsParallelRuns(1);
-                  setPvPcsSafetyAmpacity(1.25);
-                  setPvPcsSafetyVDropLimit(3.0);
-                  setSelectedCableSize(70);
-                  showToast('Parameters reset to default.');
-                }}
-                className="flex-1 flex items-center justify-center space-x-1 py-2 text-xs font-semibold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Reset / リセット</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  showToast('Project parameters loaded successfully.');
-                }}
-                className="flex-1 flex items-center justify-center space-x-1 py-2 text-xs font-semibold text-blue-600 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Load from Project</span>
-              </button>
-            </div>
-          </div>
-
-          {/* CENTER COLUMN: Calculation Details & Cable Options (Image 6 Center) */}
-          <div className="lg:col-span-5 space-y-5">
-            {/* Header & Formulas Card */}
-            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-4">
-              <div className="flex items-start justify-between">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 flex items-center space-x-2">
-                    <Zap className="w-4 h-4 text-blue-600" />
-                    <span>PV - PCS Cable Design</span>
-                  </h3>
-                  <p className="text-[11px] text-slate-500">PV-PCS 配線設計</p>
-                </div>
-                <a
-                  href="#standards"
-                  className="text-[11px] text-blue-600 font-semibold hover:underline flex items-center space-x-1"
-                >
-                  <span>Calculation Guide</span>
-                  <ChevronRight className="w-3 h-3" />
-                </a>
-              </div>
-
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Design the optimal cable size for PV to PCS connection based on current, voltage drop and installation conditions.
-                太陽光からPCSまでの接続における、電流・電圧降下・設置条件に基づいた最適なケーブルサイズを設計します。
-              </p>
-
-              {/* Formulas & Standards 2-Column */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                {/* Formulas */}
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                  <div className="text-[11px] font-bold text-slate-700 mb-1.5">Key Formulas / 主要な計算式</div>
-                  <div className="space-y-1.5 font-mono text-[11px] text-slate-800">
-                    <div className="p-1.5 bg-white rounded-md border border-slate-200 text-center font-bold text-blue-950">
-                      I = P / (√3 × V × η)
-                    </div>
-                    <div className="p-1.5 bg-white rounded-md border border-slate-200 text-center font-bold text-blue-950">
-                      ΔV = √3 × I × R × L × 10⁻³
-                    </div>
-                  </div>
-                  <div className="mt-2 text-[10px] text-slate-500 space-y-0.5">
-                    <div>I : Current (A) | P : Power (W)</div>
-                    <div>V : Voltage (V) | R : Resistance (mΩ/m)</div>
-                    <div>L : One-way length (m)</div>
-                  </div>
-                </div>
-
-                {/* Standards */}
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                  <div className="text-[11px] font-bold text-slate-700 mb-1.5">Applicable Standards / 適用規格</div>
-                  <ul className="text-[10px] text-slate-600 space-y-1 list-disc pl-3.5 leading-tight">
-                    <li>JIS C 3605 600V ビニル絶縁電線</li>
-                    <li>JIS C 3606 600V CVケーブル</li>
-                    <li>JIS C 3610 6600V CVケーブル</li>
-                    <li>IEC 60364 Low-voltage installations</li>
-                    <li>IEC 62930 PV DC application</li>
-                    <li>JIS C 8961 太陽光発電設計ガイドライン</li>
-                  </ul>
-                </div>
-              </div>
-            </div>
-
-            {/* Cable Options Table Card (Matching Image 6 Table) */}
-            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Cable Options / ケーブル候補</h3>
-                  <p className="text-[11px] text-slate-500">規格対応ケーブルの評価・比較一覧</p>
-                </div>
-                <span className="text-[11px] font-medium text-slate-500">
-                  JIS C 3605準拠
-                </span>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50/60 text-slate-600 text-[11px]">
-                      <th className="py-2 px-2.5 font-semibold text-center w-8">選定</th>
-                      <th className="py-2 px-2.5 font-semibold">Size<br /><span className="text-[9px] font-normal text-slate-400">サイズ</span></th>
-                      <th className="py-2 px-2.5 font-semibold">Resistance<br /><span className="text-[9px] font-normal text-slate-400">導体抵抗 (mΩ/m)</span></th>
-                      <th className="py-2 px-2.5 font-semibold">Ampacity<br /><span className="text-[9px] font-normal text-slate-400">許容電流 (A)</span></th>
-                      <th className="py-2 px-2.5 font-semibold">Voltage Drop<br /><span className="text-[9px] font-normal text-slate-400">電圧降下 (%)</span></th>
-                      <th className="py-2 px-2.5 font-semibold">Power Loss<br /><span className="text-[9px] font-normal text-slate-400">電力損失 (W)</span></th>
-                      <th className="py-2 px-2.5 font-semibold text-center">Status<br /><span className="text-[9px] font-normal text-slate-400">判定</span></th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {cableOptionsData.map(c => {
-                      const isSelected = selectedCableSize === c.size;
-                      return (
-                        <tr
-                          key={c.size}
-                          onClick={() => setSelectedCableSize(c.size)}
-                          className={`cursor-pointer transition-colors ${
-                            isSelected
-                              ? 'bg-blue-50/70 font-semibold'
-                              : 'hover:bg-slate-50'
-                          }`}
-                        >
-                          <td className="py-2.5 px-2.5 text-center">
-                            <input
-                              type="radio"
-                              name="pv-pcs-cable-choice"
-                              checked={isSelected}
-                              onChange={() => setSelectedCableSize(c.size)}
-                              className="text-blue-600 focus:ring-blue-500"
-                            />
-                          </td>
-                          <td className="py-2.5 px-2.5 font-bold text-slate-900">
-                            {c.size} mm²
-                          </td>
-                          <td className="py-2.5 px-2.5 font-mono text-slate-700">
-                            {c.r}
-                          </td>
-                          <td className="py-2.5 px-2.5 font-mono text-slate-700">
-                            {c.ampacity}
-                          </td>
-                          <td className={`py-2.5 px-2.5 font-mono font-bold ${
-                            c.vDropPercent <= pvPcsSafetyVDropLimit ? 'text-blue-600' : 'text-red-600'
-                          }`}>
-                            {c.vDropPercent}
-                          </td>
-                          <td className="py-2.5 px-2.5 font-mono text-slate-600">
-                            {c.lossWatts.toLocaleString()}
-                          </td>
-                          <td className="py-2.5 px-2.5 text-center">
-                            {c.status === 'OK' ? (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                OK
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
-                                NG
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Recommendation Callout (Image 6 callout) */}
-              <div className="p-3.5 rounded-xl bg-blue-50/80 border border-blue-200 flex items-start space-x-2.5">
-                <span className="text-base">💡</span>
-                <p className="text-xs text-blue-950 font-medium leading-relaxed">
-                  <strong className="font-bold text-blue-700">{recommendedCable.size} mm²</strong> is recommended based on voltage drop (≤ {pvPcsSafetyVDropLimit}%) and ampacity requirements.
-                  電圧降下（{pvPcsSafetyVDropLimit}%以下）および許容電流の条件を満たす {recommendedCable.size} mm² を推奨します。
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* RIGHT COLUMN: Results & Chart (Image 6 Right) */}
-          <div className="lg:col-span-3 space-y-5">
-            {/* Main Result Card */}
-            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-slate-900">Results / 計算結果</h3>
-                <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>PASS</span>
-                </span>
-              </div>
-
-              <div className="text-[11px] text-emerald-700 font-medium bg-emerald-50/70 px-2.5 py-1.5 rounded-lg border border-emerald-100">
-                All requirements satisfied / すべての要件を満たしています
-              </div>
-
-              {/* Recommended Cable Card Tile */}
-              <div className="p-4 rounded-xl bg-gradient-to-br from-blue-50 via-indigo-50/40 to-slate-50 border border-blue-200/80 space-y-2">
-                <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide flex items-center space-x-1.5">
-                  <Cable className="w-4 h-4 text-blue-600" />
-                  <span>Recommended Cable Size</span>
-                </div>
-                <div className="text-xl font-extrabold text-blue-950 tracking-tight">
-                  {activeSelectedCandidate.size} mm²
-                  <span className="text-xs font-normal text-slate-600 ml-1.5">
-                    ({pvPcsConductor === 'COPPER' ? 'Copper / 銅' : 'Aluminum / アルミ'})
-                  </span>
-                </div>
-                <div className="text-[10px] text-slate-500">
-                  JIS C 3605 600V CV / 架橋ポリエチレン絶縁ビニルシース
-                </div>
-              </div>
-
-              {/* 4 Key Metrics */}
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
-                  <div className="text-[10px] text-slate-500 font-medium">Calculated Current</div>
-                  <div className="text-sm font-bold font-mono text-slate-900 mt-0.5">
-                    {pvPcsCurrentA.toFixed(1)} A
-                  </div>
-                </div>
-
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
-                  <div className="text-[10px] text-slate-500 font-medium">Voltage Drop</div>
-                  <div className="text-sm font-bold font-mono text-blue-600 mt-0.5 flex items-center justify-between">
-                    <span>{activeSelectedCandidate.vDropPercent} %</span>
-                    <span className="text-[10px] text-emerald-600 font-semibold">✓ OK</span>
-                  </div>
-                  <div className="text-[9px] text-slate-400">≤ {pvPcsSafetyVDropLimit}%</div>
-                </div>
-
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
-                  <div className="text-[10px] text-slate-500 font-medium">Ampacity (Design)</div>
-                  <div className="text-sm font-bold font-mono text-slate-900 mt-0.5 flex items-center justify-between">
-                    <span>{activeSelectedCandidate.ampacity} A</span>
-                    <span className="text-[10px] text-emerald-600 font-semibold">✓ OK</span>
-                  </div>
-                  <div className="text-[9px] text-slate-400">After derating</div>
-                </div>
-
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
-                  <div className="text-[10px] text-slate-500 font-medium">Power Loss</div>
-                  <div className="text-sm font-bold font-mono text-slate-900 mt-0.5">
-                    {activeSelectedCandidate.lossKw} kW
-                  </div>
-                  <div className="text-[9px] text-slate-400">
-                    {activeSelectedCandidate.lossPercentOfTotal}% of total
-                  </div>
-                </div>
-              </div>
-
-              {/* Voltage Drop Comparison Bar Chart (Image 6 Chart) */}
-              <div className="pt-3 border-t border-slate-100 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-slate-800">Voltage Drop Comparison</span>
-                  <span className="text-[10px] text-slate-400">電圧降下の比較</span>
-                </div>
-
-                {/* SVG Bar Chart */}
-                <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80">
-                  <div className="h-32 flex items-end justify-between px-2 pt-4 relative">
-                    {/* Limit dashed line at 3.0% (approx 60% height from bottom) */}
-                    <div
-                      className="absolute left-0 right-0 border-t border-dashed border-red-500 z-10 flex justify-end"
-                      style={{ bottom: '50%' }}
-                    >
-                      <span className="text-[9px] font-bold text-red-600 bg-red-50 px-1 -translate-y-2.5">
-                        Limit {pvPcsSafetyVDropLimit}%
-                      </span>
-                    </div>
-
-                    {cableOptionsData.map(c => {
-                      const isSelected = selectedCableSize === c.size;
-                      const barHeight = Math.min(100, Math.max(15, (c.vDropPercent / 5.0) * 100));
-                      const isPass = c.vDropPercent <= pvPcsSafetyVDropLimit;
-
-                      return (
-                        <div
-                          key={c.size}
-                          onClick={() => setSelectedCableSize(c.size)}
-                          className="flex flex-col items-center cursor-pointer group"
-                        >
-                          <span className="text-[9px] font-mono text-slate-600 mb-1 font-bold">
-                            {c.vDropPercent}%
-                          </span>
-                          <div
-                            className={`w-6 rounded-t-md transition-all ${
-                              isSelected
-                                ? 'bg-blue-600 shadow-md'
-                                : isPass
-                                ? 'bg-slate-300 group-hover:bg-slate-400'
-                                : 'bg-red-400 group-hover:bg-red-500'
-                            }`}
-                            style={{ height: `${barHeight}px` }}
-                          />
-                          <span className="text-[9px] text-slate-500 mt-1 font-medium whitespace-nowrap">
-                            {c.size}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Action Buttons (Image 6 footer) */}
-              <div className="space-y-2 pt-2">
-                <button
-                  type="button"
-                  onClick={handleSaveCalculationToProject}
-                  className="w-full py-2.5 px-3 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 shadow-md shadow-blue-500/20 transition-all flex items-center justify-center space-x-2"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>Save to Project / プロジェクトに保存</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    showToast(`Added ${activeSelectedCandidate.size} mm² cable (${pvPcsRouteLength}m) to Project BOQ.`);
-                  }}
-                  className="w-full py-2 px-3 rounded-xl text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors flex items-center justify-center space-x-2"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Add to BOQ / 見積に追加</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleExportReport}
-                  className="w-full py-2 px-3 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 transition-colors flex items-center justify-center space-x-2"
-                >
-                  <Download className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Export Report / レポート出力</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      {activeSubTab === 'grid-application' && (
+        <GridApplicationStudio lang={lang} />
       )}
+
 
       {/* ========================================================= */}
       {/* 2. KYOKUTO VOLTAGE DROP VIEW (https://www.kyokuto-k.co.jp/voltagedrop.html) */}
@@ -2142,470 +1484,6 @@ Standard: JIS C 3605 / 極東電線 技術資料 / 内線規程
         </div>
       )}
 
-      {/* ========================================================= */}
-      {/* 2B. ISIJP CONDUIT SIZING TOOL (http://www.isijp.com/haikan/) */}
-      {/* ========================================================= */}
-      {(activeSubTab === 'isijp-conduit' || activeSubTab === 'cable-selection') && (
-        <ConduitSizingCalculator onSaveToProject={onSaveToProject} />
-      )}
-
-      {/* ========================================================= */}
-      {/* 3. CURRENT CALCULATION TOOL */}
-      {/* ========================================================= */}
-      {activeSubTab === 'current-calc' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-4">
-            <h3 className="text-sm font-bold text-slate-900">Current Calculation / 電流計算</h3>
-            <p className="text-xs text-slate-500">
-              三相交流、単相交流、直流回路における負荷電流・定格電流の物理計算を行います。
-            </p>
-
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => setCcType('3_PHASE')}
-                className={`py-2 text-xs font-bold rounded-xl border ${
-                  ccType === '3_PHASE'
-                    ? 'bg-blue-600 text-white border-blue-600'
-                    : 'bg-slate-50 text-slate-700 border-slate-200'
-                }`}
-              >
-                3-Phase AC (三相)
-              </button>
-              <button
-                type="button"
-                onClick={() => setCcType('1_PHASE')}
-                className={`py-2 text-xs font-bold rounded-xl border ${
-                  ccType === '1_PHASE'
-                    ? 'bg-blue-600 text-white border-blue-600'
-                    : 'bg-slate-50 text-slate-700 border-slate-200'
-                }`}
-              >
-                1-Phase AC (単相)
-              </button>
-              <button
-                type="button"
-                onClick={() => setCcType('DC')}
-                className={`py-2 text-xs font-bold rounded-xl border ${
-                  ccType === 'DC'
-                    ? 'bg-blue-600 text-white border-blue-600'
-                    : 'bg-slate-50 text-slate-700 border-slate-200'
-                }`}
-              >
-                DC (直流)
-              </button>
-            </div>
-
-            <div className="space-y-3 pt-2 text-xs">
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600">Rated Power / 定格電力 (kW)</label>
-                <input
-                  type="number"
-                  value={ccPowerKw}
-                  onChange={e => setCcPowerKw(Number(e.target.value))}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 font-mono"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600">Voltage / 電圧 (V)</label>
-                <input
-                  type="number"
-                  value={ccVoltage}
-                  onChange={e => setCcVoltage(Number(e.target.value))}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 font-mono"
-                />
-              </div>
-
-              {ccType !== 'DC' && (
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">Power Factor / 力率 (cosφ)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={ccPf}
-                    onChange={e => setCcPf(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 font-mono"
-                  />
-                </div>
-              )}
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600">Efficiency / 変換効率 (η)</label>
-                <input
-                  type="number"
-                  step="0.005"
-                  value={ccEfficiency}
-                  onChange={e => setCcEfficiency(Number(e.target.value))}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 font-mono"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-4 flex flex-col justify-between">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">Calculation Results / 計算結果</h3>
-              <p className="text-xs text-slate-500">導出された電流量および推奨ブレーカー定格</p>
-
-              <div className="mt-5 p-5 bg-gradient-to-br from-blue-50 to-indigo-50/50 rounded-2xl border border-blue-200 text-center space-y-2">
-                <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                  Full Load Current / 負荷電流
-                </div>
-                <div className="text-3xl font-black font-mono text-blue-950">
-                  {ccResultCurrent.toFixed(1)} <span className="text-lg font-bold">A</span>
-                </div>
-                <div className="text-xs text-blue-800 font-mono">
-                  {ccType === '3_PHASE' && `I = ${ccPowerKw}kW / (√3 × ${ccVoltage}V × ${ccPf} × ${ccEfficiency})`}
-                  {ccType === '1_PHASE' && `I = ${ccPowerKw}kW / (${ccVoltage}V × ${ccPf} × ${ccEfficiency})`}
-                  {ccType === 'DC' && `I = ${ccPowerKw}kW / (${ccVoltage}V × ${ccEfficiency})`}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 mt-4 text-xs">
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                  <span className="text-[10px] text-slate-400 block">Suggested Breaker (1.25x)</span>
-                  <span className="text-base font-bold font-mono text-slate-900">
-                    {Math.ceil(ccResultCurrent * 1.25)} A
-                  </span>
-                </div>
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                  <span className="text-[10px] text-slate-400 block">Minimum Cable Ampacity</span>
-                  <span className="text-base font-bold font-mono text-slate-900">
-                    {Math.ceil(ccResultCurrent * 1.15)} A
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setActiveSubTab('pv-pcs-cable');
-                showToast('Current transferred to PV-PCS Cable Design.');
-              }}
-              className="w-full py-2.5 px-3 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 transition-colors flex items-center justify-center space-x-2"
-            >
-              <span>Use in Cable Design →</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================= */}
-      {/* 4. TRANSFORMER SIZING TOOL */}
-      {/* ========================================================= */}
-      {activeSubTab === 'transformer-sizing' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-4">
-            <h3 className="text-sm font-bold text-slate-900">Transformer Sizing / 変圧器容量選定</h3>
-            <p className="text-xs text-slate-500">
-              太陽光PCSまたはBESS蓄電システムの総出力から、標準JIS規格変圧器容量（kVA）を導定します。
-            </p>
-
-            <div className="space-y-3 pt-2 text-xs">
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600">Total System Power / 総出力 (kW)</label>
-                <input
-                  type="number"
-                  value={trTotalPowerKw}
-                  onChange={e => setTrTotalPowerKw(Number(e.target.value))}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 font-mono"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600">Power Factor / 力率 (cosφ)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={trPowerFactor}
-                  onChange={e => setTrPowerFactor(Number(e.target.value))}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 font-mono"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600">Max Ambient Temp / 最高周囲温度 (°C)</label>
-                <input
-                  type="number"
-                  value={trAmbientMax}
-                  onChange={e => setTrAmbientMax(Number(e.target.value))}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 font-mono"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600">Reserve Margin Factor / 余裕係数</label>
-                <input
-                  type="number"
-                  step="0.05"
-                  value={trReserveMargin}
-                  onChange={e => setTrReserveMargin(Number(e.target.value))}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 font-mono"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-4 flex flex-col justify-between">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">Recommended Transformer / 推奨変圧器</h3>
-              <p className="text-xs text-slate-500">JIS C 4304 / JIS C 4306 準拠標準定格容量</p>
-
-              <div className="mt-5 p-5 bg-gradient-to-br from-blue-50 to-indigo-50/50 rounded-2xl border border-blue-200 text-center space-y-2">
-                <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                  Recommended Transformer Rating
-                </div>
-                <div className="text-3xl font-black font-mono text-blue-950">
-                  {trRecommendedKva.toLocaleString()} <span className="text-lg font-bold">kVA</span>
-                </div>
-                <div className="text-xs text-blue-800">
-                  Calculated Minimum: {trCalculatedKva.toLocaleString()} kVA (Loading: {((trCalculatedKva / trRecommendedKva) * 100).toFixed(1)}%)
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 mt-4 text-xs">
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                  <span className="text-[10px] text-slate-400 block">Primary Voltage (LV)</span>
-                  <span className="text-sm font-bold font-mono text-slate-900">0.4 kV / 0.69 kV</span>
-                </div>
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                  <span className="text-[10px] text-slate-400 block">Secondary Voltage (MV)</span>
-                  <span className="text-sm font-bold font-mono text-slate-900">6.6 kV / 22 kV</span>
-                </div>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => showToast(`Adopted ${trRecommendedKva} kVA Transformer to project specification.`)}
-              className="w-full py-2.5 px-3 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 transition-colors flex items-center justify-center space-x-2"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>Adopt Transformer / 変圧器を採用</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================= */}
-      {/* 5. PV STRING CHECK TOOL (Image 5 Logic) */}
-      {/* ========================================================= */}
-      {activeSubTab === 'pv-string-check' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-4">
-            <h3 className="text-sm font-bold text-slate-900">PV String Check / PV ストリング検討</h3>
-            <p className="text-xs text-slate-500">
-              低温時開放電圧（Voc max）および高温時動作電圧（Vmp min）がインバータ許容範囲内かを検証します。
-            </p>
-
-            <div className="space-y-3 pt-2 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">Module Voc (STC) [V]</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={scModuleVoc}
-                    onChange={e => setScModuleVoc(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 font-mono"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">Module Vmp (STC) [V]</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={scModuleVmp}
-                    onChange={e => setScModuleVmp(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">Temp Coeff Voc (%/°C)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={scTempCoeffVoc}
-                    onChange={e => setScTempCoeffVoc(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 font-mono"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">Modules per String (枚)</label>
-                  <input
-                    type="number"
-                    value={scModulesPerString}
-                    onChange={e => setScModulesPerString(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">Min Design Temp (°C)</label>
-                  <input
-                    type="number"
-                    value={scMinTemp}
-                    onChange={e => setScMinTemp(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 font-mono"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">Max Design Temp (°C)</label>
-                  <input
-                    type="number"
-                    value={scMaxTemp}
-                    onChange={e => setScMaxTemp(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
-                <div className="space-y-1">
-                  <label className="text-[10px] text-slate-500">Inv Max DC (V)</label>
-                  <input
-                    type="number"
-                    value={scInvMaxDcV}
-                    onChange={e => setScInvMaxDcV(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 font-mono text-xs"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] text-slate-500">MPPT Min (V)</label>
-                  <input
-                    type="number"
-                    value={scInvMpptMin}
-                    onChange={e => setScInvMpptMin(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 font-mono text-xs"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] text-slate-500">MPPT Max (V)</label>
-                  <input
-                    type="number"
-                    value={scInvMpptMax}
-                    onChange={e => setScInvMpptMax(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 font-mono text-xs"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-4 flex flex-col justify-between">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-slate-900">String Check Results</h3>
-                <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                  scCalculations.overallStatus === 'PASS'
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'bg-rose-100 text-rose-800'
-                }`}>
-                  {scCalculations.overallStatus}
-                </span>
-              </div>
-
-              <div className="space-y-2.5">
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
-                  <div>
-                    <div className="text-xs font-bold text-slate-900">Max Voc (at {scMinTemp}°C)</div>
-                    <div className="text-[10px] text-slate-500">Must be ≤ {scInvMaxDcV} V</div>
-                  </div>
-                  <div className="text-right">
-                    <span className={`text-base font-bold font-mono ${
-                      scCalculations.isVocSafe ? 'text-blue-700' : 'text-rose-600'
-                    }`}>
-                      {scCalculations.stringVocMax} V
-                    </span>
-                    <span className="text-[10px] font-bold block text-emerald-600">
-                      {scCalculations.isVocSafe ? '✓ PASS' : '✗ OVER VOLTAGE'}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
-                  <div>
-                    <div className="text-xs font-bold text-slate-900">Hot Vmp (at {scMaxTemp + 30}°C cell)</div>
-                    <div className="text-[10px] text-slate-500">Must be ≥ {scInvMpptMin} V</div>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-base font-bold font-mono text-blue-700">
-                      {scCalculations.stringVmpHot} V
-                    </span>
-                    <span className="text-[10px] font-bold block text-emerald-600">
-                      {scCalculations.isMpptOk ? '✓ PASS' : '✗ BELOW MPPT'}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
-                  <div>
-                    <div className="text-xs font-bold text-slate-900">Standard Vmp (STC 25°C)</div>
-                    <div className="text-[10px] text-slate-500">Nominal string voltage</div>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-base font-bold font-mono text-slate-900">
-                      {scCalculations.stringVmpStc} V
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => showToast(`String configuration (${scModulesPerString} modules/string) verified and ready.`)}
-              className="w-full py-2.5 px-3 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 transition-colors flex items-center justify-center space-x-2"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>Apply to String Design / ストリング設計に反映</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const item = {
-                  id: `pvstring-${Date.now()}`,
-                  toolId: 'pv-string-check',
-                  toolTitle: 'PV ストリング検討 (Voc/Vmp)',
-                  timestamp: Date.now(),
-                  dateStr: new Date().toLocaleString('ja-JP'),
-                  summary: `直列数: ${scModulesPerString}枚/ストリング ｜ 最低気温時Voc: ${scCalculations.stringVocMax}V (PCS許容: ${scInvMaxDcV}V) ｜ 判定: ${scCalculations.overallStatus}`,
-                  data: {
-                    modulesPerString: `${scModulesPerString} 枚`,
-                    stringVocMax: `${scCalculations.stringVocMax} V`,
-                    stringVmpHot: `${scCalculations.stringVmpHot} V`,
-                    invMaxDcV: `${scInvMaxDcV} V`,
-                    minTempC: `${scMinTemp} °C`,
-                    status: scCalculations.overallStatus
-                  }
-                };
-                const updated = [item, ...dossierList.filter((d: any) => d.toolId !== 'pv-string-check')];
-                setDossierList(updated);
-                try {
-                  localStorage.setItem('solnexa_engineering_dossier', JSON.stringify(updated));
-                  window.dispatchEvent(new Event('solnexa-dossier-updated'));
-                } catch {}
-                showToast('PVストリング設計結果を技術計算書に追加しました！');
-              }}
-              className="w-full py-2.5 px-3 rounded-xl text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition-colors flex items-center justify-center space-x-2 cursor-pointer"
-            >
-              <BookmarkCheck className="w-4 h-4 text-emerald-600" />
-              <span>技術計算書（Dossier）に追加</span>
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* ========================================================= */}
       {/* 7-TOOL GRID SELECTOR MODAL (Dàn trang 7 công cụ dạng lưới) */}
@@ -2860,14 +1738,13 @@ Standard: JIS C 3605 / 極東電線 技術資料 / 内線規程
       )}
 
       {/* ========================================================= */}
-      {/* FLOATING ACTION DOCK (Dock trôi nổi chuyển Tool & Home)    */}
-      {/* ========================================================= */}
-      <div className="fixed bottom-5 right-5 z-40 flex items-center gap-2 bg-slate-900/90 text-white p-1.5 rounded-2xl shadow-xl backdrop-blur-md border border-slate-700 select-none">
+      {/* FLOATING ACTION DOCK */}
+      <div className="fixed bottom-5 right-24 z-40 flex items-center gap-2 bg-slate-900/90 text-white p-1.5 rounded-2xl shadow-xl backdrop-blur-md border border-slate-700 select-none">
         <button
           type="button"
           onClick={() => setIsToolGridModalOpen(true)}
           className="flex items-center gap-1 px-3 py-2 hover:bg-white/10 rounded-xl text-xs font-bold transition-colors cursor-pointer text-blue-300"
-          title="7つの設計ツール一覧を開く"
+          title={`${QUICK_ENGINEERING_TOOLS.length}つの設計ツール一覧を開く`}
         >
           <Grid className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">ツール一覧</span>

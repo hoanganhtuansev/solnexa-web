@@ -231,7 +231,7 @@ export const JisWindLoadCalculator: React.FC<JisWindLoadCalculatorProps> = ({
             </h1>
             
             <p className="text-xs sm:text-sm text-slate-300 max-w-3xl leading-relaxed">
-              経済産業省技術基準および<strong>JIS C 8955:2017「太陽電池アレイ用支持物設計標準」</strong>に基づき、基準風速 $V_0$、地表面粗度、傾斜角から「順風（押さえ込み荷重 $W_p$）」と「逆風（吹き上げ引抜荷重 $W_n$）」を高速算定。スクリュー杭・置基礎の耐力照査を行います。
+              経済産業省技術基準および<strong>JIS C 8955:2017「太陽電池アレイ用支持物設計標準」</strong>に基づき、基準風速 V₀、地表面粗度、傾斜角から「順風（押さえ込み荷重 Wp）」と「逆風（吹き上げ引抜荷重 Wn）」を高速算定。スクリュー杭・置基礎の耐力照査を行います。
             </p>
           </div>
 
@@ -362,7 +362,7 @@ export const JisWindLoadCalculator: React.FC<JisWindLoadCalculatorProps> = ({
 
               <div>
                 <label className="text-xs font-semibold text-slate-700 block mb-1">
-                  基準風速 $V_0$ (m/s)
+                  基準風速 V₀ (m/s)
                 </label>
                 <select
                   value={baseWindSpeedV0}
@@ -398,7 +398,7 @@ export const JisWindLoadCalculator: React.FC<JisWindLoadCalculatorProps> = ({
 
               <div>
                 <label className="text-xs font-semibold text-slate-700 block mb-1">
-                  重要度係数 $I$
+                  重要度係数 I
                 </label>
                 <select
                   value={importanceFactorI}
@@ -421,7 +421,7 @@ export const JisWindLoadCalculator: React.FC<JisWindLoadCalculatorProps> = ({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <label className="font-semibold text-slate-700">アレイ傾斜角 ($\theta$)</label>
+                  <label className="font-semibold text-slate-700">アレイ傾斜角 (θ)</label>
                   <span className="font-mono font-bold text-blue-700">{tiltAngleDeg}°</span>
                 </div>
                 <input
@@ -437,7 +437,7 @@ export const JisWindLoadCalculator: React.FC<JisWindLoadCalculatorProps> = ({
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <label className="font-semibold text-slate-700">地上平均高さ ($H$)</label>
+                  <label className="font-semibold text-slate-700">地上平均高さ (H)</label>
                   <span className="font-mono font-bold text-blue-700">{heightH} m</span>
                 </div>
                 <input
@@ -537,7 +537,7 @@ export const JisWindLoadCalculator: React.FC<JisWindLoadCalculatorProps> = ({
               {/* Box A: Positive Pressure (順風 押さえ込み Wp) */}
               <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-slate-700">順風 (押さえ込み荷重 $W_p$)</span>
+                  <span className="font-bold text-slate-700">順風 (押さえ込み荷重 Wp)</span>
                   <span className="font-mono text-[10px] bg-slate-200 px-1.5 py-0.2 rounded font-bold">Cw1: +{windCalculation.cwPositive}</span>
                 </div>
                 <div className="flex items-baseline gap-2">
@@ -557,7 +557,7 @@ export const JisWindLoadCalculator: React.FC<JisWindLoadCalculatorProps> = ({
               {/* Box B: Uplift Pressure (逆風 吹き上げ・浮き上がり Wn) - The Most Critical for Solar! */}
               <div className="p-4 bg-blue-50/70 rounded-xl border-2 border-blue-400/60 space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-blue-900">逆風 (吹き上げ引抜荷重 $W_n$)</span>
+                  <span className="font-bold text-blue-900">逆風 (吹き上げ引抜荷重 Wn)</span>
                   <span className="font-mono text-[10px] bg-blue-200 text-blue-900 px-1.5 py-0.2 rounded font-bold">Cw2: {windCalculation.cwUplift}</span>
                 </div>
                 <div className="flex items-baseline gap-2">
@@ -579,11 +579,11 @@ export const JisWindLoadCalculator: React.FC<JisWindLoadCalculatorProps> = ({
             {/* Scientific Formulas & Parameters Breakdown */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200 font-mono text-xs">
               <div>
-                <span className="text-[10px] text-slate-400 block">環境係数 $E$</span>
+                <span className="text-[10px] text-slate-400 block">環境係数 E</span>
                 <strong className="text-slate-900">{windCalculation.E}</strong>
               </div>
               <div>
-                <span className="text-[10px] text-slate-400 block">速度圧 $q$</span>
+                <span className="text-[10px] text-slate-400 block">速度圧 q</span>
                 <strong className="text-slate-900">{windCalculation.velocityPressureQ} N/m²</strong>
               </div>
               <div>
@@ -601,7 +601,7 @@ export const JisWindLoadCalculator: React.FC<JisWindLoadCalculatorProps> = ({
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
             <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              <span>基礎引抜耐力 照査判定（安全率 $FS \ge 1.5$ 評価）</span>
+              <span>基礎引抜耐力 照査判定（安全率 FS ≥ 1.5 評価）</span>
             </h4>
 
             <div className="p-4 rounded-xl border bg-slate-50 space-y-3 text-xs">

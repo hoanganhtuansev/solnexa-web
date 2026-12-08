@@ -33,6 +33,7 @@ import { SiteConfig } from '../../types/siteConfig';
 import { DEFAULT_SITE_CONFIG } from '../../utils/siteConfigDefaults';
 
 interface CorporateHomeViewProps {
+  lang?: 'JP' | 'EN';
   onNavigateTab: (tab: CorporateTab, subTab?: string) => void;
   onOpenEngineeringTools: () => void;
   onOpenEngineeringTool?: (view: any, projectId?: string) => void;
@@ -47,6 +48,7 @@ interface CorporateHomeViewProps {
 }
 
 export const CorporateHomeView: React.FC<CorporateHomeViewProps> = ({
+  lang = 'JP',
   onNavigateTab,
   onOpenEngineeringTools,
   onOpenEngineeringTool,
@@ -102,16 +104,23 @@ export const CorporateHomeView: React.FC<CorporateHomeViewProps> = ({
     }
   };
 
+  const isEn = lang === 'EN';
   const heroSlides = [
     {
       id: 0,
       image: siteConfig.hero?.bgImage || APP_IMAGES.solarFrontierDaylight,
-      tag: siteConfig.hero?.tagline || '01 ｜ UTILITY-SCALE SOLAR & SUBSTATION',
-      headline: (siteConfig.hero?.titleLine1 
-        ? `${siteConfig.hero.titleLine1}${siteConfig.hero.titleLine2 ? '\n' + siteConfig.hero.titleLine2 : ''}` 
-        : '太陽光・BESSを、\n技術で支える。'),
-      subhead: siteConfig.hero?.description || '設計、施工支援、シミュレーション。\nプロジェクトに必要な技術を、シンプルに、正確に。',
-      facility: siteConfig.hero?.accentBadge || '福島県相馬市 45MW メガソーラー特高連系',
+      tag: siteConfig.hero?.tagline || '01 ｜ JAPAN GRID-SCALE BESS & SOLAR',
+      headline: isEn
+        ? 'Japan Grid-Scale BESS &\nSolar Engineering Studio.'
+        : siteConfig.hero?.titleLine1
+        ? [siteConfig.hero.titleLine1, siteConfig.hero.titleLine2, siteConfig.hero.titleLine3].filter(Boolean).join('\n')
+        : '持続可能な未来を、\n太陽光と系統用蓄電池の\n最先端技術で創る。',
+      subhead: isEn
+        ? '9-Area JEPX Arbitrage Backtesting, 20-Year DCF, Grid Connection SLD (Tansen) & Fire-Code 3m Site Layout (Haichi) — in one browser platform.'
+        : siteConfig.hero?.description || 'JEPX実測CSV収益試算、電力申請用 単線結線図(単線)・機器配置図(配置)、消防法離隔3m判定までをブラウザ上で即座に完結。',
+      facility: isEn
+        ? 'Japan HV 6.6kV / EHV 66kV BESS • JIS & Fire Code Ready'
+        : siteConfig.hero?.accentBadge || '全国9電力エリア対応 ｜ 系統用蓄電池・FIP太陽光 設計＆申請ツール',
     },
     {
       id: 1,
@@ -589,97 +598,105 @@ export const CorporateHomeView: React.FC<CorporateHomeViewProps> = ({
           {/* Minimal 4-Grid Tools (Quiet thin borders, small icons, no SaaS noise) */}
           <ScrollReveal variant="stagger" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
             
-            {/* Tool 1: PV Array & String */}
+            {/* Tool 1: BESS ROI & JEPX 2026 */}
             <ScrollRevealItem>
               <div 
-                onClick={() => handleLaunchTool('pv-array')}
-                className="bg-white rounded-lg border border-slate-200 p-7 hover:border-[#002B49] transition-all cursor-pointer flex flex-col justify-between group h-full shadow-2xs hover:shadow-sm"
+                onClick={() => handleLaunchTool('bess-curtailment')}
+                className="bg-white rounded-lg border-2 border-emerald-500/40 p-7 hover:border-emerald-600 transition-all cursor-pointer flex flex-col justify-between group h-full shadow-2xs hover:shadow-sm"
               >
                 <div className="space-y-4">
-                  <div className="w-9 h-9 rounded-md bg-slate-50 border border-slate-200 flex items-center justify-center text-[#002B49]">
-                    <Layers className="w-4 h-4 text-slate-700" />
+                  <div className="w-9 h-9 rounded-md bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700">
+                    <BatteryCharging className="w-4 h-4" />
                   </div>
                   <h3 className="text-base font-semibold text-[#002B49] group-hover:text-[#d81a28] transition-colors">
-                    PV・ストリング設計
+                    {isEn ? 'BESS ROI & JEPX Backtest' : 'BESS収益＆JEPX試算 (Pro)'}
                   </h3>
                   <p className="text-xs text-slate-500 leading-relaxed font-normal">
-                    直並列数算定、開放電圧照合、過積載率150%〜200%最適化計算。
+                    {isEn
+                      ? '9 EPCO areas, official 30-min JEPX CSV upload, Takuso/SII subsidy & 20-year DCF.'
+                      : '全国9エリア・JEPX公式CSV実測計算・託送/補助金/2026年保証金・20年DCF＆感度分析。'}
                   </p>
                 </div>
                 <div className="pt-6 border-t border-slate-100 flex items-center justify-between text-xs font-medium text-[#002B49]">
-                  <span>ツールを起動</span>
+                  <span>{isEn ? 'Launch Simulator' : 'ツールを起動'}</span>
                   <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
                 </div>
               </div>
             </ScrollRevealItem>
 
-            {/* Tool 2: BESS Sizing */}
+            {/* Tool 2: Grid Application Tansen & Haichi */}
             <ScrollRevealItem delayMs={60}>
               <div 
-                onClick={() => handleLaunchTool('bess-storage')}
-                className="bg-white rounded-lg border border-slate-200 p-7 hover:border-[#002B49] transition-all cursor-pointer flex flex-col justify-between group h-full shadow-2xs hover:shadow-sm"
+                onClick={() => handleLaunchTool('grid-application')}
+                className="bg-white rounded-lg border-2 border-blue-500/40 p-7 hover:border-blue-600 transition-all cursor-pointer flex flex-col justify-between group h-full shadow-2xs hover:shadow-sm"
               >
                 <div className="space-y-4">
-                  <div className="w-9 h-9 rounded-md bg-slate-50 border border-slate-200 flex items-center justify-center text-[#002B49]">
-                    <BatteryCharging className="w-4 h-4 text-slate-700" />
+                  <div className="w-9 h-9 rounded-md bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-700">
+                    <Layers className="w-4 h-4" />
                   </div>
                   <h3 className="text-base font-semibold text-[#002B49] group-hover:text-[#d81a28] transition-colors">
-                    BESSサイジング
+                    {isEn ? 'Grid App: Tansen & Haichi' : '電力申請 単線・配置図作成'}
                   </h3>
                   <p className="text-xs text-slate-500 leading-relaxed font-normal">
-                    蓄電容量(MWh)、C-rate、充放電深度(DOD)、消防法保有空地3m算定。
+                    {isEn
+                      ? 'Auto-generate 6.6kV/66kV Single Line Diagrams & Fire-Code 3m Site Layouts (SVG/PNG).'
+                      : '高圧6.6kV/特高66kV 単線結線図(SLD)と消防離隔3m付 機器配置図をWeb自動作図。'}
                   </p>
                 </div>
                 <div className="pt-6 border-t border-slate-100 flex items-center justify-between text-xs font-medium text-[#002B49]">
-                  <span>ツールを起動</span>
+                  <span>{isEn ? 'Launch CAD Studio' : 'ツールを起動'}</span>
                   <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
                 </div>
               </div>
             </ScrollRevealItem>
 
-            {/* Tool 3: Cable & Voltage Drop */}
+            {/* Tool 3: BESS Fire Safety */}
             <ScrollRevealItem delayMs={120}>
               <div 
-                onClick={() => handleLaunchTool('cable-voltage-drop')}
+                onClick={() => handleLaunchTool('bess-fire-safety')}
                 className="bg-white rounded-lg border border-slate-200 p-7 hover:border-[#002B49] transition-all cursor-pointer flex flex-col justify-between group h-full shadow-2xs hover:shadow-sm"
               >
                 <div className="space-y-4">
-                  <div className="w-9 h-9 rounded-md bg-slate-50 border border-slate-200 flex items-center justify-center text-[#002B49]">
-                    <Calculator className="w-4 h-4 text-slate-700" />
+                  <div className="w-9 h-9 rounded-md bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-700">
+                    <FileSpreadsheet className="w-4 h-4" />
                   </div>
                   <h3 className="text-base font-semibold text-[#002B49] group-hover:text-[#d81a28] transition-colors">
-                    ケーブル・電圧降下
+                    {isEn ? 'BESS Fire Code Checker' : 'BESS 消防法・離隔距離判定'}
                   </h3>
                   <p className="text-xs text-slate-500 leading-relaxed font-normal">
-                    JIS C 3605準拠、低圧・高圧CVT許容電流および長距離電圧降下。
+                    {isEn
+                      ? 'Fire Service Act 4,800kWh check, 3m boundary clearance & firewall mitigation.'
+                      : '消防法政令19条・4,800kWh基準・保有空地3m・耐火壁緩和措置を即時判定。'}
                   </p>
                 </div>
                 <div className="pt-6 border-t border-slate-100 flex items-center justify-between text-xs font-medium text-[#002B49]">
-                  <span>ツールを起動</span>
+                  <span>{isEn ? 'Launch Tool' : 'ツールを起動'}</span>
                   <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
                 </div>
               </div>
             </ScrollRevealItem>
 
-            {/* Tool 4: BOQ & Cost Estimation */}
+            {/* Tool 4: Kyokuto Voltage Drop */}
             <ScrollRevealItem delayMs={180}>
               <div 
-                onClick={() => handleLaunchTool('quotation')}
+                onClick={() => handleLaunchTool('kyokuto-vdrop')}
                 className="bg-white rounded-lg border border-slate-200 p-7 hover:border-[#002B49] transition-all cursor-pointer flex flex-col justify-between group h-full shadow-2xs hover:shadow-sm"
               >
                 <div className="space-y-4">
-                  <div className="w-9 h-9 rounded-md bg-slate-50 border border-slate-200 flex items-center justify-center text-[#002B49]">
-                    <FileSpreadsheet className="w-4 h-4 text-slate-700" />
+                  <div className="w-9 h-9 rounded-md bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700">
+                    <Calculator className="w-4 h-4" />
                   </div>
                   <h3 className="text-base font-semibold text-[#002B49] group-hover:text-[#d81a28] transition-colors">
-                    BOQ・設計計算
+                    {isEn ? 'JIS Cable & Voltage Drop' : '極東電線 電圧降下・配線'}
                   </h3>
                   <p className="text-xs text-slate-500 leading-relaxed font-normal">
-                    単線結線図(SLD)連動、主要機器積算、工事費概算シミュレーション。
+                    {isEn
+                      ? 'JIS C 3605 15-size cable matrix, ampacity derating & 20-year line loss.'
+                      : 'JIS C 3605準拠、全15サイズ一括比較・許容電流および20年送電ロス計算。'}
                   </p>
                 </div>
                 <div className="pt-6 border-t border-slate-100 flex items-center justify-between text-xs font-medium text-[#002B49]">
-                  <span>ツールを起動</span>
+                  <span>{isEn ? 'Launch Tool' : 'ツールを起動'}</span>
                   <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
                 </div>
               </div>
