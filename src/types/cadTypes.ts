@@ -50,23 +50,28 @@ export type CadPrimitive =
   | { id: string; type: 'text'; x: number; y: number; text: string; fontSizeM: number; color: string }
   | { id: string; type: 'dimension'; p1: Point2D; p2: Point2D; color: string };
 
+export type SatelliteMapLayer = 'gsi_photo' | 'esri_hd' | 'hybrid' | 'gsi_pale';
+
 export interface UnderlayLayer {
   kind: 'none' | 'pdf_image' | 'satellite_map';
   name: string;
   imageUrl: string;
   imageWidthPx: number;
   imageHeightPx: number;
-  // Physical world size of the underlay image in meters
+  // Physical world size of the underlay image in meters (for pdf_image)
   worldWidthM: number;
   worldHeightM: number;
   offsetX: number; // meters
   offsetY: number; // meters
   opacity: number; // 0.1 to 1.0
   locked: boolean;
-  // Optional geo metadata for satellite map mode
+  // Geo metadata for infinite live-tile satellite map mode (1:1 true Web Mercator scale)
   lat?: number;
   lon?: number;
   mapZoom?: number;
+  mapLayer?: SatelliteMapLayer;
+  anchorX?: number; // world X (meters) corresponding to (lat, lon)
+  anchorY?: number; // world Y (meters) corresponding to (lat, lon)
 }
 
 export interface AiLayoutSpec {

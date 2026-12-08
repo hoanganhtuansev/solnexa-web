@@ -1,4 +1,4 @@
-import { AiLayoutSpec, CadEquipmentItem, Point2D } from '../types/cadTypes';
+import { AiLayoutSpec, CadEquipmentItem, Point2D, SatelliteMapLayer } from '../types/cadTypes';
 
 /** Polygon signed area -> positive m² */
 export function polygonAreaM2(pts: Point2D[]): number {
@@ -422,4 +422,145 @@ export async function loadJapanSatelliteMapUnderlay(
     worldWidthM,
     worldHeightM
   };
+}
+
+export interface LiveMapTile {
+  key: string;
+  url: string;
+  overlayUrl?: string;
+  worldX: number;
+  worldY: number;
+  worldSizeM: number;
+  tx: number;
+  ty: number;
+  z: number;
+}
+
+const EARTH_CIRCUMFERENCE_M = 40075016.68557849;
+
+export function getMapTileUrl(layer: SatelliteMapLayer, z: number, tx: number, ty: number): { url: string; overlayUrl?: string } {
+  if (layer === 'gsi_photo') {
+    return { url: `https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/${z}/${tx}/${ty}.jpg` };
+  }
+  if (layer === 'gsi_pale') {
+    return { url: `https://cyberjapandata.gsi.go.jp/xyz/pale/${z}/${tx}/${ty}.png` };
+  }
+  if (layer === 'hybrid') {
+    return {
+      url: `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${ty}/${tx}`,
+      overlayUrl: `https://basemaps.cartocdn.com/rastertiles/voyager_only_labels/${z}/${tx}/${ty}.png`
+    };
+  }
+  // esri_hd (supports Z13-Z19 crisp imagery)
+  return { url: `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${ty}/${tx}` };
+}
+
+/**
+ * Compute exact 1:1 real-world Web Mercator tiles covering the current CAD viewport.
+ * Automatically adjusts tile zoom LOD (Z13-Z19) as the user zooms in/out & pans infinitely!
+ */
+export function computeVisibleMapTiles(params: {
+  originLat: number;
+  originLon: number;
+  anchorX: number;
+  anchorY: number;
+  layer: SatelliteMapLayer;
+  viewMinX: number;
+  viewMaxX: number;
+  viewMinY: number;
+  viewMaxY: number;
+  screenPxPerMeter: number;
+}): { tiles: LiveMapTile[]; tileZoom: number; metersPerTile: number } {
+  const { originLat, originLon, anchorX, anchorY, layer, viewMinX, viewMaxX, viewMinY, viewMaxY, screenPxPerMeter } = params;
+  const latRad = (originLat * Math.PI) / 180;
+  const cosLat = Math.max(0.1, Math.cos(latRad));
+
+  const maxZ = layer === 'esri_hd' || layer === 'hybrid' ? 19 : 18;
+  const minZ = 12;
+
+  // Ideal tile zoom so 256px tile matches screen pixel density crisply (slight +0.35 bias for sharpness)
+  const idealMetersPerTile = 256 / Math.max(0.5, screenPxPerMeter);
+  let z = Math.round(Math.log2((EARTH_CIRCUMFERENCE_M * cosLat) / idealMetersPerTile) + 0.35);
+  z = Math.max(minZ, Math.min(maxZ, z));
+
+  const calcBoundsForZ = (zoomLevel: number) => {
+    const n = Math.pow(2, zoomLevel);
+    const metersPerTile = (EARTH_CIRCUMFERENCE_M * cosLat) / n;
+    const x0 = ((originLon + 180) / 360) * n;
+    const y0 = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+
+    const txMin = Math.floor(x0 + (viewMinX - anchorX) / metersPerTile) - 1;
+    const txMax = Math.floor(x0 + (viewMaxX - anchorX) / metersPerTile) + 1;
+    const tyMin = Math.floor(y0 + (viewMinY - anchorY) / metersPerTile) - 1;
+    const tyMax = Math.floor(y0 + (viewMaxY - anchorY) / metersPerTile) + 1;
+    return { n, metersPerTile, x0, y0, txMin, txMax, tyMin, tyMax };
+  };
+
+  let b = calcBoundsForZ(z);
+  // Keep rendered tiles <= 64 for silky 60fps pan & zoom even when zoomed out to 5km!
+  while ((b.txMax - b.txMin + 1) * (b.tyMax - b.tyMin + 1) > 64 && z > minZ) {
+    z -= 1;
+    b = calcBoundsForZ(z);
+  }
+
+  const tiles: LiveMapTile[] = [];
+  for (let ty = b.tyMin; ty <= b.tyMax; ty++) {
+    if (ty < 0 || ty >= b.n) continue;
+    for (let tx = b.txMin; tx <= b.txMax; tx++) {
+      const wrappedTx = ((tx % b.n) + b.n) % b.n;
+      const worldX = anchorX + (tx - b.x0) * b.metersPerTile;
+      const worldY = anchorY + (ty - b.y0) * b.metersPerTile;
+      const urls = getMapTileUrl(layer, z, wrappedTx, ty);
+      tiles.push({
+        key: `${layer}-${z}-${wrappedTx}-${ty}`,
+        url: urls.url,
+        overlayUrl: urls.overlayUrl,
+        worldX,
+        worldY,
+        worldSizeM: b.metersPerTile,
+        tx: wrappedTx,
+        ty,
+        z
+      });
+    }
+  }
+
+  return { tiles, tileZoom: z, metersPerTile: b.metersPerTile };
+}
+
+/** Convert any world meter point (x, y) back to real Lat/Lon when satellite map is active */
+export function worldToLatLon(
+  pt: Point2D,
+  originLat: number,
+  originLon: number,
+  anchorX: number,
+  anchorY: number
+): { lat: number; lon: number } {
+  const latRad = (originLat * Math.PI) / 180;
+  const metersPerDegLat = 111320;
+  const metersPerDegLon = 111320 * Math.cos(latRad);
+  const lat = originLat - (pt.y - anchorY) / metersPerDegLat;
+  const lon = originLon + (pt.x - anchorX) / metersPerDegLon;
+  return { lat, lon };
+}
+
+export interface JapanAddressResult {
+  title: string;
+  lat: number;
+  lon: number;
+}
+
+/** Free official Japan GSI Address Search API (国土地理院 ジオコーディング) */
+export async function searchJapanAddress(query: string): Promise<JapanAddressResult[]> {
+  const q = query.trim();
+  if (!q) return [];
+  const res = await fetch(`https://msearch.gsi.go.jp/address-search/AddressSearch?q=${encodeURIComponent(q)}`);
+  if (!res.ok) throw new Error('住所検索に失敗しました');
+  const data = await res.json();
+  if (!Array.isArray(data)) return [];
+  return data.slice(0, 8).map((item: any) => ({
+    title: String(item?.properties?.title || q),
+    lon: Number(item?.geometry?.coordinates?.[0] || 0),
+    lat: Number(item?.geometry?.coordinates?.[1] || 0)
+  })).filter(r => Number.isFinite(r.lat) && Number.isFinite(r.lon) && r.lat !== 0);
 }
