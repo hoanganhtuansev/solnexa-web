@@ -1,4 +1,4 @@
-import { AiLayoutSpec, CadEquipmentItem, Point2D, SatelliteMapLayer } from '../types/cadTypes';
+import { AiLayoutSpec, CadEquipmentItem, MapGeoBounds, Point2D, SatelliteMapLayer } from '../types/cadTypes';
 
 /** Polygon signed area -> positive m² */
 export function polygonAreaM2(pts: Point2D[]): number {
@@ -756,5 +756,149 @@ export function getRotatedHalfExtents(item: Pick<CadEquipmentItem, 'w' | 'd' | '
   return {
     hx: (item.w * c + item.d * s) / 2,
     hy: (item.w * s + item.d * c) / 2
+  };
+}
+
+/** Convert (lat, lon) to continuous Web Mercator pixel coordinate at zoom z (256px/tile) */
+export function latLonToMercatorPx(lat: number, lon: number, z: number): { px: number; py: number } {
+  const n = Math.pow(2, z) * 256;
+  const latRad = (lat * Math.PI) / 180;
+  const px = ((lon + 180) / 360) * n;
+  const py = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+  return { px, py };
+}
+
+/** Convert continuous Web Mercator pixel coordinate at zoom z back to (lat, lon) */
+export function mercatorPxToLatLon(px: number, py: number, z: number): { lat: number; lon: number } {
+  const n = Math.pow(2, z) * 256;
+  const lon = (px / n) * 360 - 180;
+  const mercN = Math.PI * (1 - (2 * py) / n);
+  const lat = (Math.atan(Math.sinh(mercN)) * 180) / Math.PI;
+  return { lat, lon };
+}
+
+/** Exact meters per Mercator pixel at latitude & zoom z */
+export function metersPerMercatorPx(lat: number, z: number): number {
+  const latRad = (lat * Math.PI) / 180;
+  return (EARTH_CIRCUMFERENCE_M * Math.cos(latRad)) / (Math.pow(2, z) * 256);
+}
+
+/** Convert a geo point (lat, lon) into CAD world meters relative to a fixed geo-anchor */
+export function latLonToWorld(
+  lat: number,
+  lon: number,
+  anchorLat: number,
+  anchorLon: number,
+  anchorX: number,
+  anchorY: number
+): Point2D {
+  const zRef = 18;
+  const mPerPx = metersPerMercatorPx(anchorLat, zRef);
+  const p0 = latLonToMercatorPx(anchorLat, anchorLon, zRef);
+  const p = latLonToMercatorPx(lat, lon, zRef);
+  return {
+    x: Number((anchorX + (p.px - p0.px) * mPerPx).toFixed(2)),
+    y: Number((anchorY + (p.py - p0.py) * mPerPx).toFixed(2))
+  };
+}
+
+/**
+ * Capture an exact geographic rectangle (MapGeoBounds) into a crisp high-resolution single image
+ * at exact 1:1 true-meter dimensions for stable CAD drafting and exact PDF/PNG printing!
+ */
+export async function captureMapRegionToHighResImage(params: {
+  bounds: MapGeoBounds;
+  layer: SatelliteMapLayer;
+}): Promise<{
+  imageUrl: string;
+  imageWidthPx: number;
+  imageHeightPx: number;
+  worldWidthM: number;
+  worldHeightM: number;
+  captureZoom: number;
+}> {
+  const { bounds, layer } = params;
+  const centerLat = (bounds.northLat + bounds.southLat) / 2;
+  const maxZ = layer === 'esri_hd' || layer === 'hybrid' ? 19 : 18;
+
+  // Pick the highest crisp tile zoom such that tile grid stays <= 8x8 (max ~64 tiles, super fast & crisp ~1500-2000px!)
+  let z = maxZ;
+  let tl = latLonToMercatorPx(bounds.northLat, bounds.westLon, z);
+  let br = latLonToMercatorPx(bounds.southLat, bounds.eastLon, z);
+  while (z > 13) {
+    const tilesX = Math.floor(br.px / 256) - Math.floor(tl.px / 256) + 1;
+    const tilesY = Math.floor(br.py / 256) - Math.floor(tl.py / 256) + 1;
+    if (tilesX * tilesY <= 49 && br.px - tl.px <= 2200 && br.py - tl.py <= 2200) break;
+    z -= 1;
+    tl = latLonToMercatorPx(bounds.northLat, bounds.westLon, z);
+    br = latLonToMercatorPx(bounds.southLat, bounds.eastLon, z);
+  }
+
+  const mPerPx = metersPerMercatorPx(centerLat, z);
+  const rawW = Math.max(120, br.px - tl.px);
+  const rawH = Math.max(120, br.py - tl.py);
+  const worldWidthM = Number((rawW * mPerPx).toFixed(2));
+  const worldHeightM = Number((rawH * mPerPx).toFixed(2));
+
+  // Output canvas size (upscale gently if tiny region so image is always crisp >= 1000px wide, capped at 2048px)
+  const scaleFactor = rawW < 1000 ? Math.min(2.0, 1100 / rawW) : rawW > 2048 ? 2048 / rawW : 1;
+  const outW = Math.round(rawW * scaleFactor);
+  const outH = Math.round(rawH * scaleFactor);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas unavailable');
+
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(0, 0, outW, outH);
+
+  const txMin = Math.floor(tl.px / 256);
+  const txMax = Math.floor(br.px / 256);
+  const tyMin = Math.floor(tl.py / 256);
+  const tyMax = Math.floor(br.py / 256);
+  const nTiles = Math.pow(2, z);
+
+  const loadImg = (url: string): Promise<HTMLImageElement | null> =>
+    new Promise(resolve => {
+      const im = new Image();
+      im.crossOrigin = 'anonymous';
+      im.onload = () => resolve(im);
+      im.onerror = () => resolve(null);
+      im.src = url;
+    });
+
+  const jobs: Promise<void>[] = [];
+  for (let ty = tyMin; ty <= tyMax; ty++) {
+    if (ty < 0 || ty >= nTiles) continue;
+    for (let tx = txMin; tx <= txMax; tx++) {
+      const wrappedTx = ((tx % nTiles) + nTiles) % nTiles;
+      const { url, overlayUrl } = getMapTileUrl(layer, z, wrappedTx, ty);
+      jobs.push(
+        (async () => {
+          const base = await loadImg(url);
+          const dx = (tx * 256 - tl.px) * scaleFactor;
+          const dy = (ty * 256 - tl.py) * scaleFactor;
+          const dw = 256 * scaleFactor + 0.8;
+          const dh = 256 * scaleFactor + 0.8;
+          if (base) ctx.drawImage(base, dx, dy, dw, dh);
+          if (overlayUrl) {
+            const ov = await loadImg(overlayUrl);
+            if (ov) ctx.drawImage(ov, dx, dy, dw, dh);
+          }
+        })()
+      );
+    }
+  }
+  await Promise.all(jobs);
+
+  return {
+    imageUrl: canvas.toDataURL('image/jpeg', 0.92),
+    imageWidthPx: outW,
+    imageHeightPx: outH,
+    worldWidthM,
+    worldHeightM,
+    captureZoom: z
   };
 }

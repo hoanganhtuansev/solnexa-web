@@ -82,26 +82,36 @@ export const DEFAULT_CAD_LINE_STYLES: CadLineStyles = {
 
 export type SatelliteMapLayer = 'gsi_photo' | 'esri_hd' | 'hybrid' | 'gsi_pale';
 
+export interface MapGeoBounds {
+  northLat: number;
+  southLat: number;
+  westLon: number;
+  eastLon: number;
+}
+
 export interface UnderlayLayer {
   kind: 'none' | 'pdf_image' | 'satellite_map';
   name: string;
   imageUrl: string;
   imageWidthPx: number;
   imageHeightPx: number;
-  // Physical world size of the underlay image in meters (for pdf_image)
+  // Physical world size of the underlay image in meters (for both pdf_image & captured satellite_map)
   worldWidthM: number;
   worldHeightM: number;
   offsetX: number; // meters
   offsetY: number; // meters
   opacity: number; // 0.1 to 1.0
   locked: boolean;
-  // Geo metadata for infinite live-tile satellite map mode (1:1 true Web Mercator scale)
+  // Geo metadata for editable captured map region (1:1 true Web Mercator scale)
   lat?: number;
   lon?: number;
   mapZoom?: number;
   mapLayer?: SatelliteMapLayer;
-  anchorX?: number; // world X (meters) corresponding to (lat, lon)
-  anchorY?: number; // world Y (meters) corresponding to (lat, lon)
+  anchorX?: number;   // fixed world X (m) corresponding to (anchorLat, anchorLon)
+  anchorY?: number;   // fixed world Y (m) corresponding to (anchorLat, anchorLon)
+  anchorLat?: number; // fixed reference lat so re-selecting map region keeps drawings aligned!
+  anchorLon?: number; // fixed reference lon
+  regionBounds?: MapGeoBounds;
 }
 
 export interface AiLayoutSpec {

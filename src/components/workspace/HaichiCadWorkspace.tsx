@@ -38,8 +38,6 @@ import {
   Lock,
   Unlock,
   FileText,
-  Search,
-  Layers,
   Globe
 } from 'lucide-react';
 import {
@@ -58,26 +56,26 @@ import {
   EquipmentCategory,
   HaichiCadDocument,
   HatchPatternType,
+  MapGeoBounds,
   Point2D,
   SatelliteMapLayer
 } from '../../types/cadTypes';
 import {
-  JapanAddressResult,
   build3PointArcSvgPath,
   computeEquipmentLiveDistances,
-  computeVisibleMapTiles,
   getEquipmentCorners,
   getRotatedHalfExtents,
   insetPolygon,
+  latLonToWorld,
   minBoxClearanceToPolygon,
   minGapBetweenBoxes,
   polygonAreaM2,
   runAiPolygonAutoLayout,
-  searchJapanAddress,
   worldToLatLon
 } from '../../utils/cadGeometry';
 import { renderUnderlayFileToImage } from '../../utils/pdfUnderlay';
 import { exportFullHaichiCadDxf } from '../../utils/cadDxfExport';
+import { InteractiveMapPickerModal } from './InteractiveMapPickerModal';
 
 interface HaichiCadWorkspaceProps {
   project: BessProjectState;
@@ -355,19 +353,13 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
   >(null);
 
   const [isMapModalOpen, setIsMapModalOpen] = useState<boolean>(false);
-  const [mapCoordsInput, setMapCoordsInput] = useState<string>('35.6125, 140.1852');
-  const [addressQuery, setAddressQuery] = useState<string>('');
-  const [addressResults, setAddressResults] = useState<JapanAddressResult[]>([]);
-  const [isSearchingAddress, setIsSearchingAddress] = useState<boolean>(false);
-  const [selectedMapLayer, setSelectedMapLayer] = useState<SatelliteMapLayer>('hybrid');
-  const [initialViewSpanM, setInitialViewSpanM] = useState<number>(160);
   const [svgSize, setSvgSize] = useState<{ w: number; h: number }>({ w: 1000, h: 680 });
   const [isLoadingUnderlay, setIsLoadingUnderlay] = useState<boolean>(false);
   const [underlayError, setUnderlayError] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [isInspectorOpen, setIsInspectorOpen] = useState<boolean>(true);
 
-  // Track SVG viewport size so Infinite Live-Tile Map always covers 100% of screen
+  // Track SVG viewport size
   useEffect(() => {
     const el = svgRef.current;
     if (!el) return;
@@ -381,51 +373,27 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
     return () => ro.disconnect();
   }, []);
 
-  // Compute Infinite Live-Tile Web Mercator Map tiles for current viewport (auto LOD Z12-Z19!)
-  const liveMapState = useMemo(() => {
+  const hasCapturedMap =
+    doc.underlay.kind === 'satellite_map' &&
+    Boolean(doc.underlay.imageUrl) &&
+    doc.underlay.worldWidthM > 0;
+
+  const cursorGeo = useMemo(() => {
     if (
-      !showUnderlay ||
-      doc.underlay.kind !== 'satellite_map' ||
-      typeof doc.underlay.lat !== 'number' ||
-      typeof doc.underlay.lon !== 'number'
+      !hasCapturedMap ||
+      typeof doc.underlay.anchorLat !== 'number' ||
+      typeof doc.underlay.anchorLon !== 'number'
     ) {
       return null;
     }
-    const anchorX = doc.underlay.anchorX ?? 30;
-    const anchorY = doc.underlay.anchorY ?? 20;
-    const layer: SatelliteMapLayer = doc.underlay.mapLayer || 'hybrid';
-    const pxPerM = WORLD_PX_PER_M * zoom;
-    const viewMinX = -pan.x / pxPerM;
-    const viewMaxX = (svgSize.w - pan.x) / pxPerM;
-    const viewMinY = -pan.y / pxPerM;
-    const viewMaxY = (svgSize.h - pan.y) / pxPerM;
-
-    const computed = computeVisibleMapTiles({
-      originLat: doc.underlay.lat,
-      originLon: doc.underlay.lon,
-      anchorX,
-      anchorY,
-      layer,
-      viewMinX,
-      viewMaxX,
-      viewMinY,
-      viewMaxY,
-      screenPxPerMeter: pxPerM
-    });
-
-    return {
-      ...computed,
-      anchorX,
-      anchorY,
-      layer,
-      viewWidthM: Math.round(viewMaxX - viewMinX)
-    };
-  }, [doc.underlay, pan, showUnderlay, svgSize, zoom]);
-
-  const cursorGeo = useMemo(() => {
-    if (!liveMapState || typeof doc.underlay.lat !== 'number' || typeof doc.underlay.lon !== 'number') return null;
-    return worldToLatLon(cursorWorld, doc.underlay.lat, doc.underlay.lon, liveMapState.anchorX, liveMapState.anchorY);
-  }, [cursorWorld, doc.underlay.lat, doc.underlay.lon, liveMapState]);
+    return worldToLatLon(
+      cursorWorld,
+      doc.underlay.anchorLat,
+      doc.underlay.anchorLon,
+      doc.underlay.anchorX ?? 0,
+      doc.underlay.anchorY ?? 0
+    );
+  }, [cursorWorld, doc.underlay.anchorLat, doc.underlay.anchorLon, doc.underlay.anchorX, doc.underlay.anchorY, hasCapturedMap]);
 
   const flashToast = useCallback((msg: string) => {
     setStatusToast(msg);
@@ -856,42 +824,85 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
     }
   };
 
-  // Japan GSI Address Search (国土地理院 住所検索)
-  const handleSearchAddress = async () => {
-    if (!addressQuery.trim()) return;
-    setIsSearchingAddress(true);
-    setUnderlayError(null);
-    try {
-      const results = await searchJapanAddress(addressQuery);
-      setAddressResults(results);
-      if (results.length === 0) {
-        setUnderlayError('該当する住所が見つかりませんでした（例: 千葉県千葉市若葉区）');
-      } else {
-        setMapCoordsInput(`${results[0].lat.toFixed(6)}, ${results[0].lon.toFixed(6)}`);
-      }
-    } catch (err: any) {
-      setUnderlayError(err?.message || '住所検索に失敗しました');
-    } finally {
-      setIsSearchingAddress(false);
-    }
-  };
+  // Apply confirmed Map Region from InteractiveMapPickerModal!
+  // Keeps all existing drawings aligned when re-selecting/editing map region!
+  const handleConfirmMapRegion = (res: {
+    imageUrl: string;
+    imageWidthPx: number;
+    imageHeightPx: number;
+    worldWidthM: number;
+    worldHeightM: number;
+    bounds: MapGeoBounds;
+    layer: SatelliteMapLayer;
+    captureZoom: number;
+    keepExistingDrawings: boolean;
+  }) => {
+    const cLat = (res.bounds.northLat + res.bounds.southLat) / 2;
+    const cLon = (res.bounds.westLon + res.bounds.eastLon) / 2;
+    const canKeepAnchor =
+      res.keepExistingDrawings &&
+      typeof doc.underlay.anchorLat === 'number' &&
+      typeof doc.underlay.anchorLon === 'number';
 
-  // Activate Infinite Live-Tile Map Mode (1:1 Real-World Scale, Unlimited Pan & Zoom Z12-Z19!)
-  const handleLoadSatelliteMap = () => {
-    const parsed = parseCoordsInput(mapCoordsInput);
-    if (!parsed) {
-      setUnderlayError('緯度・経度（例: 35.6125, 140.1852）またはGoogleマップURLを入力してください');
+    if (canKeepAnchor) {
+      const aLat = doc.underlay.anchorLat!;
+      const aLon = doc.underlay.anchorLon!;
+      const aX = doc.underlay.anchorX ?? 0;
+      const aY = doc.underlay.anchorY ?? 0;
+      const topLeft = latLonToWorld(res.bounds.northLat, res.bounds.westLon, aLat, aLon, aX, aY);
+
+      commitDoc(prev => ({
+        ...prev,
+        underlay: {
+          kind: 'satellite_map',
+          name: `地図範囲 (${res.worldWidthM.toFixed(0)}×${res.worldHeightM.toFixed(0)}m / Z${res.captureZoom})`,
+          imageUrl: res.imageUrl,
+          imageWidthPx: res.imageWidthPx,
+          imageHeightPx: res.imageHeightPx,
+          worldWidthM: res.worldWidthM,
+          worldHeightM: res.worldHeightM,
+          offsetX: topLeft.x,
+          offsetY: topLeft.y,
+          opacity: prev.underlay.opacity || 0.92,
+          locked: true,
+          lat: cLat,
+          lon: cLon,
+          mapZoom: res.captureZoom,
+          mapLayer: res.layer,
+          anchorLat: aLat,
+          anchorLon: aLon,
+          anchorX: aX,
+          anchorY: aY,
+          regionBounds: res.bounds
+        }
+      }));
+      setShowUnderlay(true);
+      setIsMapModalOpen(false);
+      setTimeout(
+        () =>
+          fitToPoints(
+            [
+              { x: topLeft.x, y: topLeft.y },
+              { x: topLeft.x + res.worldWidthM, y: topLeft.y + res.worldHeightM }
+            ],
+            4
+          ),
+        50
+      );
+      flashToast(`地図・印刷範囲を更新しました (${res.worldWidthM.toFixed(1)}m × ${res.worldHeightM.toFixed(1)}m) — 既存の機器・境界線は位置維持`);
       return;
     }
-    setUnderlayError(null);
 
-    const anchorX = 30;
-    const anchorY = 20;
+    // Fresh site capture: anchor at map region center, place neat starter site polygon inside
+    const anchorX = Number((res.worldWidthM / 2).toFixed(2));
+    const anchorY = Number((res.worldHeightM / 2).toFixed(2));
+    const halfW = Math.min(18, Math.max(8, Number((res.worldWidthM * 0.25).toFixed(1))));
+    const halfH = Math.min(11, Math.max(6, Number((res.worldHeightM * 0.24).toFixed(1))));
     const centeredPoly: Point2D[] = [
-      { x: anchorX - 18, y: anchorY - 11 },
-      { x: anchorX + 18, y: anchorY - 11 },
-      { x: anchorX + 18, y: anchorY + 11 },
-      { x: anchorX - 18, y: anchorY + 11 }
+      { x: Number((anchorX - halfW).toFixed(1)), y: Number((anchorY - halfH).toFixed(1)) },
+      { x: Number((anchorX + halfW).toFixed(1)), y: Number((anchorY - halfH).toFixed(1)) },
+      { x: Number((anchorX + halfW).toFixed(1)), y: Number((anchorY + halfH).toFixed(1)) },
+      { x: Number((anchorX - halfW).toFixed(1)), y: Number((anchorY + halfH).toFixed(1)) }
     ];
     const trKva = project.trKvaOverride ?? recommendTrKva(project.pcsTotalKw, project.pvDcKw, project.systemMode);
     const auto = runAiPolygonAutoLayout(centeredPoly, doc.aiSpec, project.pcsTotalKw, trKva);
@@ -901,21 +912,25 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
         ...prev,
         underlay: {
           kind: 'satellite_map',
-          name: `ライブ地図 (${parsed.lat.toFixed(5)}, ${parsed.lon.toFixed(5)})`,
-          imageUrl: '',
-          imageWidthPx: 0,
-          imageHeightPx: 0,
-          worldWidthM: 0,
-          worldHeightM: 0,
+          name: `地図範囲 (${res.worldWidthM.toFixed(0)}×${res.worldHeightM.toFixed(0)}m / Z${res.captureZoom})`,
+          imageUrl: res.imageUrl,
+          imageWidthPx: res.imageWidthPx,
+          imageHeightPx: res.imageHeightPx,
+          worldWidthM: res.worldWidthM,
+          worldHeightM: res.worldHeightM,
           offsetX: 0,
           offsetY: 0,
           opacity: 0.92,
           locked: true,
-          lat: parsed.lat,
-          lon: parsed.lon,
-          mapLayer: selectedMapLayer,
+          lat: cLat,
+          lon: cLon,
+          mapZoom: res.captureZoom,
+          mapLayer: res.layer,
+          anchorLat: cLat,
+          anchorLon: cLon,
           anchorX,
-          anchorY
+          anchorY,
+          regionBounds: res.bounds
         },
         sitePolygon: centeredPoly,
         equipment: auto.equipment
@@ -924,8 +939,18 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
     );
     setShowUnderlay(true);
     setIsMapModalOpen(false);
-    setTimeout(() => zoomToSpanAt(anchorX, anchorY, initialViewSpanM), 40);
-    flashToast('実縮尺ライブ地図を起動！ホイールで広域〜詳細(Z19)まで無制限ズーム、ドラッグで自由移動できます');
+    setTimeout(
+      () =>
+        fitToPoints(
+          [
+            { x: 0, y: 0 },
+            { x: res.worldWidthM, y: res.worldHeightM }
+          ],
+          4
+        ),
+      50
+    );
+    flashToast(`実縮尺地図 (${res.worldWidthM.toFixed(1)}m × ${res.worldHeightM.toFixed(1)}m) を確定！この範囲がそのままPDF印刷範囲になります`);
   };
 
   // Apply 2-Point Real-World Scale Calibration
@@ -1349,9 +1374,26 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  // Compute smart default Plot-Window Frame enclosing Site Polygon + Equipment (including Poles)
+  // Compute smart default Plot-Window Frame:
+  // If a captured Map Region exists, THAT EXACT MAP REGION is the default Print Area!
+  const computeMapRegionFrame = useCallback(() => {
+    if (doc.underlay.kind === 'satellite_map' && doc.underlay.worldWidthM > 0 && doc.underlay.worldHeightM > 0) {
+      return {
+        x: Number(doc.underlay.offsetX.toFixed(2)),
+        y: Number(doc.underlay.offsetY.toFixed(2)),
+        w: Number(doc.underlay.worldWidthM.toFixed(2)),
+        h: Number(doc.underlay.worldHeightM.toFixed(2))
+      };
+    }
+    return null;
+  }, [doc.underlay]);
+
   const computeAutoPrintFrame = useCallback(
-    (paper: 'A3_landscape' | 'A4_landscape' | 'free') => {
+    (paper: 'A3_landscape' | 'A4_landscape' | 'free', preferMapRegion = false) => {
+      if (preferMapRegion) {
+        const mf = computeMapRegionFrame();
+        if (mf) return mf;
+      }
       const xs: number[] = [...doc.sitePolygon.map(p => p.x)];
       const ys: number[] = [...doc.sitePolygon.map(p => p.y)];
       doc.equipment.forEach(eq => {
@@ -1377,7 +1419,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
       }
       return { x: Number(minX.toFixed(1)), y: Number(minY.toFixed(1)), w: Number(w.toFixed(1)), h: Number(h.toFixed(1)) };
     },
-    [doc.equipment, doc.sitePolygon]
+    [computeMapRegionFrame, doc.equipment, doc.sitePolygon]
   );
 
   const computeCurrentViewportFrame = useCallback(() => {
@@ -1395,26 +1437,34 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
     setDraftPoints([]);
     setTool('select');
     const paper: 'A3_landscape' | 'A4_landscape' | 'free' = format === 'pdf' ? 'A3_landscape' : 'free';
+    const initialFrame = computeAutoPrintFrame(paper, true);
     setPrintMode({
       format,
       paper,
-      frame: computeAutoPrintFrame(paper)
+      frame: initialFrame
     });
-    flashToast('印刷・出力枠をドラッグで調整（または枠外ドラッグで新規範囲指定）して「選択範囲を出力」を押してください');
+    if (hasCapturedMap) {
+      fitToPoints(
+        [
+          { x: initialFrame.x, y: initialFrame.y },
+          { x: initialFrame.x + initialFrame.w, y: initialFrame.y + initialFrame.h }
+        ],
+        4
+      );
+      flashToast('選択した地図範囲をそのまま印刷枠に設定しました（そのままPDF出力または地図範囲の再編集ができます）');
+    } else {
+      flashToast('印刷・出力枠をドラッグで調整（または枠外ドラッグで新規囲み）して出力してください');
+    }
   };
 
-  /** Build exact cropped SVG string for a world-meter Plot Window Frame (with high-res map tiles hydrated if satellite active) */
-  const buildWindowVectorSvg = (
-    frame: { x: number; y: number; w: number; h: number },
-    includeLiveMapTilesInline: boolean
-  ): string => {
+  /** Build exact cropped SVG string for a world-meter Plot Window Frame (works cleanly with embedded DataURL map/PDF!) */
+  const buildWindowVectorSvg = (frame: { x: number; y: number; w: number; h: number }): string => {
     const svgEl = svgRef.current;
     if (!svgEl) return '';
     const clone = svgEl.cloneNode(true) as SVGSVGElement;
-    // Strip interactive print-window overlay, live smart guides & live-map-tiles (re-hydrated cleanly below!)
     clone.querySelectorAll('[data-print-frame-ui="true"]').forEach(n => n.remove());
     clone.querySelectorAll('[data-live-guides="true"]').forEach(n => n.remove());
-    clone.querySelectorAll('[data-live-map-tiles="true"]').forEach(n => n.remove());
+    clone.querySelectorAll('[data-map-border-badge="true"]').forEach(n => n.remove());
 
     const vx = frame.x * WORLD_PX_PER_M;
     const vy = frame.y * WORLD_PX_PER_M;
@@ -1422,53 +1472,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
     const vh = frame.h * WORLD_PX_PER_M;
 
     const camG = clone.querySelector('[data-camera-group="true"]');
-    if (camG) {
-      camG.removeAttribute('transform');
-      if (
-        includeLiveMapTilesInline &&
-        showUnderlay &&
-        doc.underlay.kind === 'satellite_map' &&
-        typeof doc.underlay.lat === 'number' &&
-        typeof doc.underlay.lon === 'number'
-      ) {
-        const printTiles = computeVisibleMapTiles({
-          originLat: doc.underlay.lat,
-          originLon: doc.underlay.lon,
-          anchorX: doc.underlay.anchorX ?? 30,
-          anchorY: doc.underlay.anchorY ?? 20,
-          layer: doc.underlay.mapLayer || 'hybrid',
-          viewMinX: frame.x,
-          viewMaxX: frame.x + frame.w,
-          viewMinY: frame.y,
-          viewMaxY: frame.y + frame.h,
-          screenPxPerMeter: 1800 / Math.max(10, frame.w)
-        });
-        const ns = 'http://www.w3.org/2000/svg';
-        const gTiles = document.createElementNS(ns, 'g');
-        gTiles.setAttribute('opacity', String(doc.underlay.opacity));
-        for (const t of printTiles.tiles) {
-          const im = document.createElementNS(ns, 'image');
-          im.setAttribute('href', t.url);
-          im.setAttribute('x', String(t.worldX * WORLD_PX_PER_M));
-          im.setAttribute('y', String(t.worldY * WORLD_PX_PER_M));
-          im.setAttribute('width', String(t.worldSizeM * WORLD_PX_PER_M + 0.6));
-          im.setAttribute('height', String(t.worldSizeM * WORLD_PX_PER_M + 0.6));
-          im.setAttribute('preserveAspectRatio', 'none');
-          gTiles.appendChild(im);
-          if (t.overlayUrl) {
-            const ov = document.createElementNS(ns, 'image');
-            ov.setAttribute('href', t.overlayUrl);
-            ov.setAttribute('x', String(t.worldX * WORLD_PX_PER_M));
-            ov.setAttribute('y', String(t.worldY * WORLD_PX_PER_M));
-            ov.setAttribute('width', String(t.worldSizeM * WORLD_PX_PER_M + 0.6));
-            ov.setAttribute('height', String(t.worldSizeM * WORLD_PX_PER_M + 0.6));
-            ov.setAttribute('preserveAspectRatio', 'none');
-            gTiles.appendChild(ov);
-          }
-        }
-        camG.insertBefore(gTiles, camG.firstChild);
-      }
-    }
+    if (camG) camG.removeAttribute('transform');
 
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     clone.setAttribute('viewBox', `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
@@ -1492,57 +1496,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, outW, outH);
 
-      // 1. Hydrate & draw exact high-res CORS map tiles for the selected Plot Window Frame
-      if (
-        showUnderlay &&
-        doc.underlay.kind === 'satellite_map' &&
-        typeof doc.underlay.lat === 'number' &&
-        typeof doc.underlay.lon === 'number'
-      ) {
-        const printTiles = computeVisibleMapTiles({
-          originLat: doc.underlay.lat,
-          originLon: doc.underlay.lon,
-          anchorX: doc.underlay.anchorX ?? 30,
-          anchorY: doc.underlay.anchorY ?? 20,
-          layer: doc.underlay.mapLayer || 'hybrid',
-          viewMinX: frame.x,
-          viewMaxX: frame.x + frame.w,
-          viewMinY: frame.y,
-          viewMaxY: frame.y + frame.h,
-          screenPxPerMeter: outW / Math.max(10, frame.w)
-        });
-        const loadCorsImg = (url: string): Promise<HTMLImageElement | null> =>
-          new Promise(resolve => {
-            const im = new Image();
-            im.crossOrigin = 'anonymous';
-            im.onload = () => resolve(im);
-            im.onerror = () => resolve(null);
-            im.src = url;
-          });
-
-        const pxPerMOutX = outW / frame.w;
-        const pxPerMOutY = outH / frame.h;
-        ctx.save();
-        ctx.globalAlpha = doc.underlay.opacity;
-        await Promise.all(
-          printTiles.tiles.map(async t => {
-            const base = await loadCorsImg(t.url);
-            const dx = (t.worldX - frame.x) * pxPerMOutX;
-            const dy = (t.worldY - frame.y) * pxPerMOutY;
-            const dw = t.worldSizeM * pxPerMOutX + 1;
-            const dh = t.worldSizeM * pxPerMOutY + 1;
-            if (base) ctx.drawImage(base, dx, dy, dw, dh);
-            if (t.overlayUrl) {
-              const ov = await loadCorsImg(t.overlayUrl);
-              if (ov) ctx.drawImage(ov, dx, dy, dw, dh);
-            }
-          })
-        );
-        ctx.restore();
-      }
-
-      // 2. Draw cropped CAD vector SVG cleanly on top
-      const vectorStr = buildWindowVectorSvg(frame, false);
+      const vectorStr = buildWindowVectorSvg(frame);
       await new Promise<void>(resolve => {
         const svgImg = new Image();
         svgImg.onload = () => {
@@ -1567,7 +1521,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
     frame: { x: number; y: number; w: number; h: number },
     paper: 'A3_landscape' | 'A4_landscape' | 'free'
   ) => {
-    const str = buildWindowVectorSvg(frame, true);
+    const str = buildWindowVectorSvg(frame);
     if (!str) return;
     const isA4 = paper === 'A4_landscape';
     const pageRule = isA4 ? 'A4 landscape' : 'A3 landscape';
@@ -1691,10 +1645,10 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
               setIsMapModalOpen(true);
             }}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-xs font-bold cursor-pointer"
-            title="住所検索や緯度・経度から無制限にズーム・移動できる実縮尺ライブ地図を開きます"
+            title="地図上で取り込み・印刷する範囲を選んで1:1実縮尺で固定取り込み（何度でも再選択・調整可能）"
           >
             <MapPin className="w-3.5 h-3.5 text-emerald-600" />
-            <span>{isEn ? 'Live Map / Address' : '地図・座標/住所'}</span>
+            <span>{hasCapturedMap ? '地図範囲を再編集' : isEn ? 'Pick Map Region' : '地図から範囲選択'}</span>
           </button>
 
           {doc.underlay.kind === 'pdf_image' && (
@@ -1989,9 +1943,9 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
               )}
             </div>
             <div className="flex items-center gap-3 font-mono text-[10px] text-slate-300 shrink-0">
-              {liveMapState && cursorGeo && (
+              {hasCapturedMap && cursorGeo && (
                 <span className="text-emerald-300 hidden lg:inline">
-                  {cursorGeo.lat.toFixed(5)}, {cursorGeo.lon.toFixed(5)} · Z{liveMapState.tileZoom} (表示幅 約{liveMapState.viewWidthM}m)
+                  {cursorGeo.lat.toFixed(5)}, {cursorGeo.lon.toFixed(5)} · 地図枠 {doc.underlay.worldWidthM.toFixed(0)}×{doc.underlay.worldHeightM.toFixed(0)}m
                 </span>
               )}
               <span>
@@ -2056,6 +2010,30 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                   </button>
                 ))}
               </div>
+              {hasCapturedMap && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const mf = computeMapRegionFrame();
+                    if (mf) setPrintMode(prev => (prev ? { ...prev, frame: mf } : null));
+                  }}
+                  className="px-2 py-1 rounded bg-emerald-500/30 hover:bg-emerald-500/45 border border-emerald-300/40 text-emerald-100 text-[10px] font-bold cursor-pointer"
+                >
+                  地図範囲を枠に
+                </button>
+              )}
+              {hasCapturedMap && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrintMode(null);
+                    setIsMapModalOpen(true);
+                  }}
+                  className="px-2 py-1 rounded bg-amber-400/20 hover:bg-amber-400/35 border border-amber-300/40 text-amber-200 text-[10px] font-bold cursor-pointer"
+                >
+                  地図範囲を再編集
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setPrintMode(prev => (prev ? { ...prev, frame: computeCurrentViewportFrame() } : null))}
@@ -2065,7 +2043,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setPrintMode(prev => (prev ? { ...prev, frame: computeAutoPrintFrame(prev.paper) } : null))}
+                onClick={() => setPrintMode(prev => (prev ? { ...prev, frame: computeAutoPrintFrame(prev.paper, false) } : null))}
                 className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 text-[10px] font-bold cursor-pointer"
               >
                 敷地フィット
@@ -2094,54 +2072,40 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
             </div>
           )}
 
-          {/* FLOATING LIVE MAP LAYER & RANGE CONTROLS (When Satellite Map is active) */}
-          {doc.underlay.kind === 'satellite_map' && !printMode && (
-            <div className="absolute top-9 right-3 z-20 flex flex-wrap items-center gap-1 bg-white/95 backdrop-blur-xs border border-slate-200 rounded-xl p-1 shadow-md text-[11px]">
-              {(
-                [
-                  { id: 'hybrid', label: 'ハイブリッド' },
-                  { id: 'esri_hd', label: 'HD衛星(Z19)' },
-                  { id: 'gsi_photo', label: '地理院写真' },
-                  { id: 'gsi_pale', label: '地理院地図' }
-                ] as { id: SatelliteMapLayer; label: string }[]
-              ).map(ly => {
-                const active = (doc.underlay.mapLayer || 'hybrid') === ly.id;
-                return (
-                  <button
-                    key={ly.id}
-                    type="button"
-                    onClick={() =>
-                      setDoc(prev => ({
-                        ...prev,
-                        underlay: { ...prev.underlay, mapLayer: ly.id }
-                      }))
-                    }
-                    className={`px-2 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
-                      active ? 'bg-[#002B49] text-white' : 'text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    {ly.label}
-                  </button>
-                );
-              })}
-              <span className="w-px h-4 bg-slate-200 mx-0.5" />
+          {/* FLOATING COMPACT MAP REGION ACTION BAR (When Captured Map Region is active) */}
+          {hasCapturedMap && !printMode && (
+            <div className="absolute top-9 right-3 z-20 flex flex-wrap items-center gap-1.5 bg-white/95 backdrop-blur-xs border border-slate-200 rounded-xl px-2 py-1 shadow-md text-[11px]">
+              <span className="font-mono text-[10px] font-bold text-slate-600 px-1">
+                地図・印刷枠: {doc.underlay.worldWidthM.toFixed(1)}m × {doc.underlay.worldHeightM.toFixed(1)}m
+              </span>
               <button
                 type="button"
-                onClick={() => {
-                  const cx = doc.sitePolygon.length >= 3 ? doc.sitePolygon.reduce((s, p) => s + p.x, 0) / doc.sitePolygon.length : doc.underlay.anchorX ?? 30;
-                  const cy = doc.sitePolygon.length >= 3 ? doc.sitePolygon.reduce((s, p) => s + p.y, 0) / doc.sitePolygon.length : doc.underlay.anchorY ?? 20;
-                  zoomToSpanAt(cx, cy, 550);
-                }}
-                className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold cursor-pointer"
-                title="周辺約550mを広域表示（電柱・道路・変電所確認）"
+                onClick={() => setIsMapModalOpen(true)}
+                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer inline-flex items-center gap-1"
+                title="地図範囲の拡大・縮小・移動・レイヤー変更（既存の作図位置は維持）"
               >
-                広域550m
+                <Globe className="w-3 h-3" />
+                <span>地図範囲を再選択・編集</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  fitToPoints(
+                    [
+                      { x: doc.underlay.offsetX, y: doc.underlay.offsetY },
+                      { x: doc.underlay.offsetX + doc.underlay.worldWidthM, y: doc.underlay.offsetY + doc.underlay.worldHeightM }
+                    ],
+                    4
+                  )
+                }
+                className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
+              >
+                地図全体
               </button>
               <button
                 type="button"
                 onClick={handleFitView}
                 className="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold cursor-pointer"
-                title="敷地にズームフィット"
               >
                 敷地ズーム
               </button>
@@ -2217,65 +2181,13 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
 
             {/* Camera Transform Group */}
             <g data-camera-group="true" transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-              {/* Infinite World Background Grid (hidden when opaque satellite map covers viewport, or subtle) */}
-              {showGrid && !liveMapState && (
+              {/* Infinite World Background Grid */}
+              {showGrid && (
                 <rect x={-50000} y={-50000} width={100000} height={100000} fill="url(#cad-grid-5m)" />
               )}
 
-              {/* LAYER 1A: INFINITE LIVE-TILE SATELLITE / GSI MAP (Auto-LOD Z12-Z19, 1:1 Real Meters!) */}
-              {liveMapState && (
-                <g data-live-map-tiles="true" opacity={doc.underlay.opacity}>
-                  {liveMapState.tiles.map(t => (
-                    <g key={t.key}>
-                      <image
-                        href={t.url}
-                        x={t.worldX * WORLD_PX_PER_M}
-                        y={t.worldY * WORLD_PX_PER_M}
-                        width={t.worldSizeM * WORLD_PX_PER_M + 0.6}
-                        height={t.worldSizeM * WORLD_PX_PER_M + 0.6}
-                        preserveAspectRatio="none"
-                      />
-                      {t.overlayUrl && (
-                        <image
-                          href={t.overlayUrl}
-                          x={t.worldX * WORLD_PX_PER_M}
-                          y={t.worldY * WORLD_PX_PER_M}
-                          width={t.worldSizeM * WORLD_PX_PER_M + 0.6}
-                          height={t.worldSizeM * WORLD_PX_PER_M + 0.6}
-                          preserveAspectRatio="none"
-                        />
-                      )}
-                    </g>
-                  ))}
-                  {/* Subtle coordinate anchor crosshair */}
-                  <g pointerEvents="none" opacity={0.75}>
-                    <line
-                      x1={(liveMapState.anchorX * WORLD_PX_PER_M) - 10 / zoom}
-                      y1={liveMapState.anchorY * WORLD_PX_PER_M}
-                      x2={(liveMapState.anchorX * WORLD_PX_PER_M) + 10 / zoom}
-                      y2={liveMapState.anchorY * WORLD_PX_PER_M}
-                      stroke="#ef4444"
-                      strokeWidth={1.6 / zoom}
-                    />
-                    <line
-                      x1={liveMapState.anchorX * WORLD_PX_PER_M}
-                      y1={(liveMapState.anchorY * WORLD_PX_PER_M) - 10 / zoom}
-                      x2={liveMapState.anchorX * WORLD_PX_PER_M}
-                      y2={(liveMapState.anchorY * WORLD_PX_PER_M) + 10 / zoom}
-                      stroke="#ef4444"
-                      strokeWidth={1.6 / zoom}
-                    />
-                  </g>
-                </g>
-              )}
-
-              {/* Subtle CAD Grid overlay over live map when Grid is ON and zoomed in */}
-              {showGrid && liveMapState && zoom >= 0.35 && (
-                <rect x={-10000} y={-10000} width={20000} height={20000} fill="url(#cad-grid-5m)" opacity={0.28} pointerEvents="none" />
-              )}
-
-              {/* LAYER 1B: PDF 公図 / Image Underlay (1:1 Real-World Scale after 2-pt calibration) */}
-              {showUnderlay && doc.underlay.kind === 'pdf_image' && doc.underlay.imageUrl && (
+              {/* LAYER 1: Fixed 1:1 Captured Map Region (also default Print Frame!) OR PDF 公図 Underlay */}
+              {showUnderlay && doc.underlay.kind !== 'none' && doc.underlay.imageUrl && (
                 <g opacity={doc.underlay.opacity}>
                   <image
                     href={doc.underlay.imageUrl}
@@ -2286,15 +2198,28 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                     preserveAspectRatio="none"
                   />
                   <rect
+                    data-map-border-badge="true"
                     x={doc.underlay.offsetX * WORLD_PX_PER_M}
                     y={doc.underlay.offsetY * WORLD_PX_PER_M}
                     width={doc.underlay.worldWidthM * WORLD_PX_PER_M}
                     height={doc.underlay.worldHeightM * WORLD_PX_PER_M}
                     fill="none"
-                    stroke="#0284c7"
-                    strokeDasharray="6 4"
-                    strokeWidth={1.2 / zoom}
+                    stroke={doc.underlay.kind === 'satellite_map' ? '#2563eb' : '#0284c7'}
+                    strokeDasharray={`${7 / zoom} ${4 / zoom}`}
+                    strokeWidth={1.6 / zoom}
                   />
+                  {doc.underlay.kind === 'satellite_map' && (
+                    <g
+                      data-map-border-badge="true"
+                      transform={`translate(${doc.underlay.offsetX * WORLD_PX_PER_M + 4 / zoom}, ${doc.underlay.offsetY * WORLD_PX_PER_M + 4 / zoom})`}
+                      pointerEvents="none"
+                    >
+                      <rect x={0} y={0} width={198 / zoom} height={16 / zoom} rx={3 / zoom} fill="rgba(37,99,235,0.88)" />
+                      <text x={6 / zoom} y={11 / zoom} fontSize={9.2 / zoom} fontWeight="800" fontFamily="monospace" fill="#ffffff">
+                        地図・印刷範囲 {doc.underlay.worldWidthM.toFixed(1)}×{doc.underlay.worldHeightM.toFixed(1)}m
+                      </text>
+                    </g>
+                  )}
                 </g>
               )}
 
@@ -3758,13 +3683,19 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                       </div>
                     </div>
                     <div className="flex items-center justify-between text-[10px] font-mono text-sky-800">
-                      <span>
-                        {doc.underlay.kind === 'satellite_map'
-                          ? `無制限ライブ地図 (Z${liveMapState?.tileZoom || 18})`
-                          : `実寸: ${doc.underlay.worldWidthM}m × ${doc.underlay.worldHeightM}m`}
-                      </span>
+                      <span>実寸: {doc.underlay.worldWidthM.toFixed(1)}m × {doc.underlay.worldHeightM.toFixed(1)}m</span>
                       <span>透過 {Math.round(doc.underlay.opacity * 100)}%</span>
                     </div>
+                    {doc.underlay.kind === 'satellite_map' && (
+                      <button
+                        type="button"
+                        onClick={() => setIsMapModalOpen(true)}
+                        className="w-full py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer inline-flex items-center justify-center gap-1"
+                      >
+                        <Globe className="w-3.5 h-3.5" />
+                        <span>地図・印刷範囲を再選択・編集</span>
+                      </button>
+                    )}
                     <input
                       type="range"
                       min="0.15"
@@ -4397,206 +4328,17 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
         </div>
       )}
 
-      {/* MODAL 2: INFINITE LIVE MAP / JAPAN ADDRESS SEARCH & COORDINATES */}
-      {isMapModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setIsMapModalOpen(false)}
-        >
-          <div
-            className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-slate-200 space-y-4"
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-              <h3 className="text-sm font-bold text-[#002B49] flex items-center gap-1.5">
-                <Globe className="w-4 h-4 text-emerald-600" />
-                <span>実縮尺ライブ地図・Google Map座標 / 住所検索</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setIsMapModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <p className="text-xs text-slate-600 leading-relaxed">
-              住所検索またはGoogleマップ座標で、<strong>1:1実縮尺の無制限ライブ地図</strong>をCADキャンバスに展開します。ホイールで<strong>広域（数km）〜超高精細（Z19）</strong>まで自由にズーム・ドラッグ移動でき、周辺道路や希望連系柱の位置もそのまま確認できます。
-            </p>
-
-            <div className="space-y-3">
-              {/* 1. Free Japan GSI Address Search */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">住所から検索（国土地理院API・全国対応）</label>
-                <div className="flex gap-1.5">
-                  <input
-                    type="text"
-                    value={addressQuery}
-                    onChange={e => setAddressQuery(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && handleSearchAddress()}
-                    placeholder="例: 千葉県千葉市若葉区 / 茨城県つくば市 / 熊本県菊陽町"
-                    className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSearchAddress}
-                    disabled={isSearchingAddress}
-                    className="px-3 py-2 rounded-lg bg-[#002B49] hover:bg-[#001d32] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                  >
-                    {isSearchingAddress ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-                    <span>検索</span>
-                  </button>
-                </div>
-                {addressResults.length > 0 && (
-                  <div className="mt-1.5 max-h-28 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100 bg-slate-50">
-                    {addressResults.map((r, i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        onClick={() => {
-                          setMapCoordsInput(`${r.lat.toFixed(6)}, ${r.lon.toFixed(6)}`);
-                          setAddressResults([]);
-                        }}
-                        className="w-full px-2.5 py-1.5 text-left text-[11px] hover:bg-emerald-50 flex items-center justify-between cursor-pointer"
-                      >
-                        <span className="font-semibold text-slate-800 truncate">{r.title}</span>
-                        <span className="font-mono text-[10px] text-slate-500 shrink-0 ml-2">
-                          {r.lat.toFixed(4)}, {r.lon.toFixed(4)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* 2. Lat, Lon or Google Maps URL */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">緯度, 経度 または Google Maps URL</label>
-                <input
-                  type="text"
-                  value={mapCoordsInput}
-                  onChange={e => setMapCoordsInput(e.target.value)}
-                  placeholder="例: 35.6125, 140.1852 または https://maps.google.com/..."
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-xs"
-                />
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
-                {JAPAN_SAMPLE_SITES.map(s => (
-                  <button
-                    key={s.label}
-                    type="button"
-                    onClick={() => setMapCoordsInput(`${s.lat}, ${s.lon}`)}
-                    className="px-2 py-1 rounded bg-slate-100 hover:bg-emerald-50 hover:text-emerald-800 text-[10px] font-semibold text-slate-600 cursor-pointer"
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* 3. Map Layer & Initial Span */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
-                    <Layers className="w-3.5 h-3.5 text-slate-500" />
-                    <span>地図レイヤー（読込後も切替可）</span>
-                  </label>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(
-                      [
-                        { id: 'hybrid', label: 'ハイブリッド' },
-                        { id: 'esri_hd', label: 'HD衛星(Z19)' },
-                        { id: 'gsi_photo', label: '地理院写真' },
-                        { id: 'gsi_pale', label: '地理院地図' }
-                      ] as { id: SatelliteMapLayer; label: string }[]
-                    ).map(ly => (
-                      <button
-                        key={ly.id}
-                        type="button"
-                        onClick={() => setSelectedMapLayer(ly.id)}
-                        className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold cursor-pointer ${
-                          selectedMapLayer === ly.id
-                            ? 'bg-[#002B49] text-white border-[#002B49]'
-                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                        }`}
-                      >
-                        {ly.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">初期表示の広さ</label>
-                  <div className="grid grid-cols-1 gap-1.5">
-                    {[
-                      { span: 85, label: '敷地クローズアップ (~85m)' },
-                      { span: 220, label: '標準・周辺確認 (~220m)' },
-                      { span: 600, label: '広域・道路/電柱確認 (~600m)' }
-                    ].map(opt => (
-                      <button
-                        key={opt.span}
-                        type="button"
-                        onClick={() => setInitialViewSpanM(opt.span)}
-                        className={`py-1 px-2.5 rounded-lg border text-[11px] font-bold text-left cursor-pointer ${
-                          initialViewSpanM === opt.span
-                            ? 'bg-emerald-600 text-white border-emerald-600'
-                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {underlayError && (
-                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
-                  {underlayError}
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-              {(() => {
-                const p = parseCoordsInput(mapCoordsInput);
-                return p ? (
-                  <a
-                    href={`https://www.google.com/maps?q=${p.lat},${p.lon}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>Google Mapsで確認</span>
-                  </a>
-                ) : (
-                  <span />
-                );
-              })()}
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsMapModalOpen(false)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
-                >
-                  閉じる
-                </button>
-                <button
-                  type="button"
-                  onClick={handleLoadSatelliteMap}
-                  className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Globe className="w-3.5 h-3.5" />
-                  <span>実縮尺ライブ地図で開く</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* MODAL 2: INTERACTIVE MAP REGION PICKER (Map Region === CAD Base & Default PDF Print Area!) */}
+      <InteractiveMapPickerModal
+        isOpen={isMapModalOpen}
+        onClose={() => setIsMapModalOpen(false)}
+        initialBounds={doc.underlay.kind === 'satellite_map' ? doc.underlay.regionBounds : undefined}
+        initialLat={doc.underlay.lat}
+        initialLon={doc.underlay.lon}
+        initialLayer={doc.underlay.mapLayer || 'hybrid'}
+        isEditingExisting={hasCapturedMap}
+        onConfirmRegion={handleConfirmMapRegion}
+      />
 
       {/* MODAL 3: TEXT / LEADER CALLOUT INPUT */}
       {textModal && (
