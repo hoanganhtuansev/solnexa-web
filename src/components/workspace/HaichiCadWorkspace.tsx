@@ -51,8 +51,10 @@ import {
 import {
   AiLayoutSpec,
   CadEquipmentItem,
+  CadLineStyles,
   CadPrimitive,
   CadToolMode,
+  DEFAULT_CAD_LINE_STYLES,
   EquipmentCategory,
   HaichiCadDocument,
   HatchPatternType,
@@ -62,8 +64,11 @@ import {
 import {
   JapanAddressResult,
   build3PointArcSvgPath,
+  computeEquipmentLiveDistances,
   computeVisibleMapTiles,
   getEquipmentCorners,
+  getRotatedHalfExtents,
+  insetPolygon,
   minBoxClearanceToPolygon,
   minGapBetweenBoxes,
   polygonAreaM2,
@@ -140,12 +145,26 @@ function buildInitialCadDocument(project: BessProjectState): HaichiCadDocument {
         target: { x: ox + w - 2.2, y: oy + d - 1.2 },
         elbow: { x: ox + w + 3.2, y: oy + d - 3.8 },
         text: '構内1号柱(PAS・責任分界点)',
-        color: '#b91c1c'
+        color: '#b91c1c',
+        width: 1.6,
+        fontSizeM: 0.75
       }
     ],
-    aiSpec
+    aiSpec,
+    styles: { ...DEFAULT_CAD_LINE_STYLES }
   };
 }
+
+const CAD_COLOR_SWATCHES = [
+  '#0f172a', // Black / Ink
+  '#dc2626', // Red (境界線 / 消防)
+  '#2563eb', // Blue (BESS / 寸法)
+  '#047857', // Green (フェンス / 寸法)
+  '#d97706', // Amber / Orange
+  '#7c3aed', // Purple (電力柱)
+  '#ffffff', // White (航空写真上で見やすい)
+  '#64748b'  // Gray
+];
 
 function parseCoordsInput(raw: string): { lat: number; lon: number } | null {
   const cleaned = raw.trim();
@@ -278,6 +297,14 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
   const [showUnderlay, setShowUnderlay] = useState<boolean>(true);
   const [activeHatchPattern, setActiveHatchPattern] = useState<HatchPatternType>('diagonal_red');
   const [activeStrokeColor, setActiveStrokeColor] = useState<string>('#0f172a');
+  const [activeStrokeWidth, setActiveStrokeWidth] = useState<number>(2.0);
+  const [activeFontSizeM, setActiveFontSizeM] = useState<number>(0.9);
+
+  // Precision spacing panel controls (when an equipment item is selected)
+  const [spacingTargetKind, setSpacingTargetKind] = useState<'boundary' | 'fence'>('boundary');
+  const [spacingBoundDistM, setSpacingBoundDistM] = useState<string>('3.0');
+  const [spacingRefEquipId, setSpacingRefEquipId] = useState<string>('');
+  const [spacingEquipDistM, setSpacingEquipDistM] = useState<string>('3.0');
 
   // AutoCAD-style Plot Window (Print Frame) Selector State
   const [printMode, setPrintMode] = useState<null | {
@@ -296,6 +323,8 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
   // Interactive Dragging Refs
   const svgRef = useRef<SVGSVGElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dragSnapshotRef = useRef<HaichiCadDocument | null>(null);
+  const dragMovedRef = useRef<boolean>(false);
   const dragModeRef = useRef<
     | null
     | { kind: 'pan'; startClientX: number; startClientY: number; origPan: Point2D }
@@ -425,6 +454,104 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
       return { x: Number(wx.toFixed(2)), y: Number(wy.toFixed(2)) };
     },
     [pan, zoom, snapStepM]
+  );
+
+  const styles: CadLineStyles = useMemo(
+    () => ({ ...DEFAULT_CAD_LINE_STYLES, ...(doc.styles || {}) }),
+    [doc.styles]
+  );
+
+  const updateStyles = useCallback(
+    (patch: Partial<CadLineStyles>) => {
+      commitDoc(prev => ({
+        ...prev,
+        styles: { ...DEFAULT_CAD_LINE_STYLES, ...(prev.styles || {}), ...patch }
+      }));
+    },
+    [commitDoc]
+  );
+
+  const fencePolygon = useMemo(() => {
+    if (!styles.fenceEnabled || styles.fenceInsetM <= 0.01 || doc.sitePolygon.length < 3) return [];
+    return insetPolygon(doc.sitePolygon, styles.fenceInsetM);
+  }, [doc.sitePolygon, styles.fenceEnabled, styles.fenceInsetM]);
+
+  // Live smart distance guides whenever an equipment item is selected (including during drag!)
+  const liveGuides = useMemo(() => {
+    if (!selectedEquipId) return null;
+    const target = doc.equipment.find(e => e.id === selectedEquipId);
+    if (!target) return null;
+    return computeEquipmentLiveDistances(target, doc.equipment, doc.sitePolygon, fencePolygon);
+  }, [doc.equipment, doc.sitePolygon, fencePolygon, selectedEquipId]);
+
+  // Exact precision spacing: move selected equipment to exact distance from 境界線 or フェンス
+  const alignEquipmentToPerimeter = useCallback(
+    (equipId: string, side: 'top' | 'bottom' | 'left' | 'right', targetKind: 'boundary' | 'fence', distM: number) => {
+      const poly = targetKind === 'fence' && fencePolygon.length >= 3 ? fencePolygon : doc.sitePolygon;
+      const item = doc.equipment.find(e => e.id === equipId);
+      if (!item || poly.length < 3 || !Number.isFinite(distM)) return;
+
+      const xs = poly.map(p => p.x);
+      const ys = poly.map(p => p.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const { hx, hy } = getRotatedHalfExtents(item);
+
+      let nx = item.x;
+      let ny = item.y;
+      if (side === 'top') ny = minY + distM + hy;
+      else if (side === 'bottom') ny = maxY - distM - hy;
+      else if (side === 'left') nx = minX + distM + hx;
+      else if (side === 'right') nx = maxX - distM - hx;
+
+      commitDoc(prev => ({
+        ...prev,
+        equipment: prev.equipment.map(e =>
+          e.id === equipId ? { ...e, x: Number(nx.toFixed(2)), y: Number(ny.toFixed(2)) } : e
+        )
+      }));
+      flashToast(`${item.label} を ${targetKind === 'fence' ? 'フェンス' : '境界線'} から ${distM.toFixed(2)}m に配置しました`);
+    },
+    [commitDoc, doc.equipment, doc.sitePolygon, fencePolygon, flashToast]
+  );
+
+  // Exact precision spacing: move selected equipment to exact edge-to-edge gap from another equipment item
+  const alignEquipmentToOther = useCallback(
+    (equipId: string, refId: string, dir: 'left' | 'right' | 'top' | 'bottom', gapM: number) => {
+      const item = doc.equipment.find(e => e.id === equipId);
+      const ref = doc.equipment.find(e => e.id === refId);
+      if (!item || !ref || !Number.isFinite(gapM)) return;
+
+      const iExt = getRotatedHalfExtents(item);
+      const rExt = getRotatedHalfExtents(ref);
+
+      let nx = ref.x;
+      let ny = ref.y;
+      if (dir === 'right') {
+        nx = ref.x + rExt.hx + gapM + iExt.hx;
+        ny = ref.y;
+      } else if (dir === 'left') {
+        nx = ref.x - rExt.hx - gapM - iExt.hx;
+        ny = ref.y;
+      } else if (dir === 'bottom') {
+        nx = ref.x;
+        ny = ref.y + rExt.hy + gapM + iExt.hy;
+      } else if (dir === 'top') {
+        nx = ref.x;
+        ny = ref.y - rExt.hy - gapM - iExt.hy;
+      }
+
+      commitDoc(prev => ({
+        ...prev,
+        equipment: prev.equipment.map(e =>
+          e.id === equipId ? { ...e, x: Number(nx.toFixed(2)), y: Number(ny.toFixed(2)) } : e
+        )
+      }));
+      flashToast(`${item.label} を ${ref.label} から ${gapM.toFixed(2)}m 離して配置しました`);
+    },
+    [commitDoc, doc.equipment, flashToast]
   );
 
   // Fire safety & polygon clearance live evaluation
@@ -924,7 +1051,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
         const p1 = draftPoints[0];
         let prim: CadPrimitive | null = null;
         if (tool === 'line') {
-          prim = { id: `line-${Date.now()}`, type: 'line', x1: p1.x, y1: p1.y, x2: wPt.x, y2: wPt.y, color: activeStrokeColor, width: 2 };
+          prim = { id: `line-${Date.now()}`, type: 'line', x1: p1.x, y1: p1.y, x2: wPt.x, y2: wPt.y, color: activeStrokeColor, width: activeStrokeWidth };
         } else if (tool === 'rect') {
           prim = {
             id: `rect-${Date.now()}`,
@@ -933,7 +1060,8 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
             y: Math.min(p1.y, wPt.y),
             w: Math.max(0.3, Math.abs(wPt.x - p1.x)),
             h: Math.max(0.3, Math.abs(wPt.y - p1.y)),
-            color: activeStrokeColor
+            color: activeStrokeColor,
+            width: activeStrokeWidth
           };
         } else if (tool === 'circle') {
           prim = {
@@ -942,10 +1070,19 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
             cx: p1.x,
             cy: p1.y,
             r: Math.max(0.3, Number(Math.hypot(wPt.x - p1.x, wPt.y - p1.y).toFixed(2))),
-            color: activeStrokeColor
+            color: activeStrokeColor,
+            width: activeStrokeWidth
           };
         } else if (tool === 'dimension') {
-          prim = { id: `dim-${Date.now()}`, type: 'dimension', p1, p2: wPt, color: '#047857' };
+          prim = {
+            id: `dim-${Date.now()}`,
+            type: 'dimension',
+            p1,
+            p2: wPt,
+            color: styles.dimColor,
+            width: styles.dimWidth,
+            fontSizeM: 0.65
+          };
         }
         if (prim) {
           commitDoc(prev => ({ ...prev, primitives: [...prev.primitives, prim!] }));
@@ -966,7 +1103,8 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
           p1: draftPoints[0],
           p2: draftPoints[1],
           p3: wPt,
-          color: activeStrokeColor
+          color: activeStrokeColor,
+          width: activeStrokeWidth
         };
         commitDoc(prev => ({ ...prev, primitives: [...prev.primitives, prim] }));
         setSelectedPrimId(prim.id);
@@ -1026,6 +1164,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
         y: drag.origPan.y + (e.clientY - drag.startClientY)
       });
     } else if (drag.kind === 'equip') {
+      dragMovedRef.current = true;
       const dx = wPt.x - drag.startWorld.x;
       const dy = wPt.y - drag.startWorld.y;
       setDoc(prev => ({
@@ -1037,6 +1176,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
         )
       }));
     } else if (drag.kind === 'vertex') {
+      dragMovedRef.current = true;
       setDoc(prev => ({
         ...prev,
         sitePolygon: prev.sitePolygon.map((pt, idx) => (idx === drag.index ? wPt : pt))
@@ -1096,10 +1236,16 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
   };
 
   const handleCanvasMouseUp = () => {
-    if (dragModeRef.current && dragModeRef.current.kind !== 'pan') {
-      // Persist drag changes into parent project without polluting undo stack per pixel
+    if (dragModeRef.current && (dragModeRef.current.kind === 'equip' || dragModeRef.current.kind === 'vertex' || dragModeRef.current.kind === 'underlay')) {
+      if (dragMovedRef.current && dragSnapshotRef.current) {
+        const snap = dragSnapshotRef.current;
+        setPast(p => [...p.slice(-29), snap]);
+        setFuture([]);
+      }
       onUpdateProject({ ...project, cadDoc: doc });
     }
+    dragSnapshotRef.current = null;
+    dragMovedRef.current = false;
     dragModeRef.current = null;
   };
 
@@ -1138,7 +1284,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
         x: textModal.pt.x,
         y: textModal.pt.y,
         text: val,
-        fontSizeM: 0.9,
+        fontSizeM: activeFontSizeM,
         color: activeStrokeColor
       };
       commitDoc(prev => ({ ...prev, primitives: [...prev.primitives, prim] }));
@@ -1150,7 +1296,9 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
         target: textModal.target,
         elbow: textModal.elbow,
         text: val,
-        color: activeStrokeColor
+        color: activeStrokeColor,
+        width: activeStrokeWidth,
+        fontSizeM: activeFontSizeM * 0.85
       };
       commitDoc(prev => ({ ...prev, primitives: [...prev.primitives, prim] }));
       setSelectedPrimId(prim.id);
@@ -1263,8 +1411,9 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
     const svgEl = svgRef.current;
     if (!svgEl) return '';
     const clone = svgEl.cloneNode(true) as SVGSVGElement;
-    // Strip interactive print-window overlay & live-map-tiles (we re-hydrate exact high-res tiles for frame!)
+    // Strip interactive print-window overlay, live smart guides & live-map-tiles (re-hydrated cleanly below!)
     clone.querySelectorAll('[data-print-frame-ui="true"]').forEach(n => n.remove());
+    clone.querySelectorAll('[data-live-guides="true"]').forEach(n => n.remove());
     clone.querySelectorAll('[data-live-map-tiles="true"]').forEach(n => n.remove());
 
     const vx = frame.x * WORLD_PX_PER_M;
@@ -1613,28 +1762,45 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* Right: Undo/Redo, Zoom, Exports */}
+        {/* Right: Undo/Redo/Delete, Zoom, Exports */}
         <div className="flex items-center gap-1.5">
-          <div className="flex items-center border border-slate-200 rounded-lg overflow-hidden bg-white">
+          <div className="flex items-center border border-slate-200 rounded-lg overflow-hidden bg-white text-[11px] font-bold">
             <button
               type="button"
               onClick={handleUndo}
               disabled={past.length === 0}
-              className="p-1.5 hover:bg-slate-100 text-slate-600 disabled:opacity-30 cursor-pointer"
+              className="px-2 py-1.5 hover:bg-slate-100 text-slate-700 disabled:opacity-35 cursor-pointer inline-flex items-center gap-1"
               title="元に戻す (Ctrl+Z)"
             >
               <Undo2 className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">戻す</span>
             </button>
             <button
               type="button"
               onClick={handleRedo}
               disabled={future.length === 0}
-              className="p-1.5 hover:bg-slate-100 text-slate-600 border-l border-slate-200 disabled:opacity-30 cursor-pointer"
+              className="px-2 py-1.5 hover:bg-slate-100 text-slate-700 border-l border-slate-200 disabled:opacity-35 cursor-pointer inline-flex items-center gap-1"
               title="やり直す (Ctrl+Y)"
             >
               <Redo2 className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">進む</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => deleteSelection()}
+            disabled={!selectedEquipId && !selectedPrimId}
+            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
+              selectedEquipId || selectedPrimId
+                ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300 cursor-pointer'
+                : 'bg-white text-slate-300 border-slate-200 cursor-not-allowed'
+            }`}
+            title="選択中の機器・線・文字・寸法を削除 (Delete)"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">削除</span>
+          </button>
 
           <div className="hidden md:flex items-center border border-slate-200 rounded-lg overflow-hidden bg-white text-[11px] font-mono">
             <button
@@ -1779,20 +1945,27 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
             </div>
           )}
 
-          {/* Stroke color swatches */}
+          {/* Stroke color swatches + custom picker */}
           <div className="flex flex-col gap-1 items-center mt-auto pt-1">
-            {['#0f172a', '#dc2626', '#2563eb', '#059669'].map(col => (
+            {['#0f172a', '#dc2626', '#2563eb', '#047857', '#d97706', '#ffffff'].map(col => (
               <button
                 key={col}
                 type="button"
                 onClick={() => setActiveStrokeColor(col)}
                 style={{ backgroundColor: col }}
                 className={`w-4 h-4 rounded-full cursor-pointer border-2 ${
-                  activeStrokeColor === col ? 'border-amber-400 scale-110' : 'border-slate-200'
+                  activeStrokeColor === col ? 'border-amber-400 scale-115 shadow' : 'border-slate-300'
                 }`}
-                title={`作図色 ${col}`}
+                title={`作図・文字色 ${col}`}
               />
             ))}
+            <input
+              type="color"
+              value={activeStrokeColor}
+              onChange={e => setActiveStrokeColor(e.target.value)}
+              className="w-5 h-5 p-0 border border-slate-300 rounded cursor-pointer"
+              title="カスタム色を選択"
+            />
           </div>
         </aside>
 
@@ -1841,11 +2014,11 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
             </div>
           </div>
 
-          {/* Toast Banner */}
+          {/* Toast Banner (bottom-center so it never overlaps floating top map/print bars) */}
           {statusToast && (
-            <div className="absolute top-10 left-1/2 -translate-x-1/2 z-30 bg-[#002B49] text-white px-4 py-2 rounded-full text-xs font-bold shadow-lg border border-blue-400/40 flex items-center gap-2">
+            <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-30 bg-[#002B49] text-white px-4 py-2 rounded-full text-xs font-bold shadow-lg border border-blue-400/40 flex items-center gap-2 max-w-[92%]">
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>{statusToast}</span>
+              <span className="truncate">{statusToast}</span>
             </div>
           )}
 
@@ -2155,17 +2328,56 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                   );
                 })}
 
-              {/* LAYER 3: Site Boundary Polygon (敷地境界) + Edge Dimensions + Draggable Vertices */}
+              {/* LAYER 3: Red Site Boundary Polygon (敷地境界線) + Inner Fence (フェンス) + Edge Dimensions + Draggable Vertices */}
               {doc.sitePolygon.length >= 3 && (
                 <g>
                   <polygon
                     points={doc.sitePolygon.map(p => `${p.x * WORLD_PX_PER_M},${p.y * WORLD_PX_PER_M}`).join(' ')}
-                    fill={doc.underlay.kind === 'none' ? '#ffffff' : 'rgba(255,255,255,0.16)'}
-                    stroke="#002B49"
-                    strokeWidth={2.5 / zoom}
-                    strokeDasharray="10 4 2 4"
+                    fill={doc.underlay.kind === 'none' ? '#ffffff' : 'rgba(255,255,255,0.14)'}
+                    stroke={styles.boundaryColor}
+                    strokeWidth={styles.boundaryWidth / zoom}
+                    strokeDasharray={`${12 / zoom} ${4 / zoom} ${2.5 / zoom} ${4 / zoom}`}
                   />
-                  {/* Edge lengths in mm */}
+
+                  {/* Inner Fence Polygon (フェンス) */}
+                  {fencePolygon.length >= 3 && (
+                    <g>
+                      <polygon
+                        points={fencePolygon.map(p => `${p.x * WORLD_PX_PER_M},${p.y * WORLD_PX_PER_M}`).join(' ')}
+                        fill="none"
+                        stroke={styles.fenceColor}
+                        strokeWidth={styles.fenceWidth / zoom}
+                        strokeDasharray={`${5 / zoom} ${3 / zoom}`}
+                      />
+                      {/* Fence label on top edge */}
+                      <g
+                        transform={`translate(${((fencePolygon[0].x + fencePolygon[1].x) / 2) * WORLD_PX_PER_M + 36 / zoom}, ${((fencePolygon[0].y + fencePolygon[1].y) / 2) * WORLD_PX_PER_M + 10 / zoom})`}
+                        pointerEvents="none"
+                      >
+                        <rect
+                          x={-34 / zoom}
+                          y={-9 / zoom}
+                          width={68 / zoom}
+                          height={12 / zoom}
+                          rx={2 / zoom}
+                          fill="rgba(255,255,255,0.88)"
+                          stroke={styles.fenceColor}
+                          strokeWidth={0.7 / zoom}
+                        />
+                        <text
+                          y={0}
+                          textAnchor="middle"
+                          fontSize={8 / zoom}
+                          fontWeight="800"
+                          fill={styles.fenceColor}
+                        >
+                          フェンス ({styles.fenceInsetM}m)
+                        </text>
+                      </g>
+                    </g>
+                  )}
+
+                  {/* Edge lengths along Red 境界線 */}
                   {doc.sitePolygon.map((a, idx) => {
                     const b = doc.sitePolygon[(idx + 1) % doc.sitePolygon.length];
                     const lenM = Math.hypot(b.x - a.x, b.y - a.y);
@@ -2176,31 +2388,31 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                     return (
                       <g key={`edge-${idx}`} transform={`translate(${mx}, ${my}) rotate(${flip})`}>
                         <rect
-                          x={-28 / zoom}
+                          x={-32 / zoom}
                           y={-15 / zoom}
-                          width={56 / zoom}
+                          width={64 / zoom}
                           height={13 / zoom}
                           rx={3 / zoom}
-                          fill="rgba(255,255,255,0.9)"
-                          stroke="#cbd5e1"
-                          strokeWidth={0.7 / zoom}
+                          fill="rgba(255,255,255,0.92)"
+                          stroke={styles.boundaryColor}
+                          strokeWidth={0.8 / zoom}
                         />
                         <text
                           y={-5.5 / zoom}
                           textAnchor="middle"
-                          fontSize={9.5 / zoom}
-                          fontWeight="700"
+                          fontSize={9 / zoom}
+                          fontWeight="800"
                           fontFamily="monospace"
-                          fill="#002B49"
+                          fill={styles.boundaryColor}
                         >
-                          {lenM.toFixed(1)}m
+                          {idx === 0 ? `境界 ${lenM.toFixed(1)}m` : `${lenM.toFixed(1)}m`}
                         </text>
                       </g>
                     );
                   })}
 
                   {/* Draggable vertex handles in select mode */}
-                  {tool === 'select' &&
+                  {tool === 'select' && !printMode &&
                     doc.sitePolygon.map((pt, idx) => (
                       <circle
                         key={`v-${idx}`}
@@ -2208,11 +2420,13 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                         cy={pt.y * WORLD_PX_PER_M}
                         r={5 / zoom}
                         fill="#ffffff"
-                        stroke="#0284c7"
+                        stroke={styles.boundaryColor}
                         strokeWidth={2 / zoom}
-                        className="cursor-move hover:fill-sky-200"
+                        className="cursor-move hover:fill-rose-100"
                         onMouseDown={e => {
                           e.stopPropagation();
+                          dragSnapshotRef.current = doc;
+                          dragMovedRef.current = false;
                           dragModeRef.current = { kind: 'vertex', index: idx };
                         }}
                       />
@@ -2255,11 +2469,13 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                 const firePadPx = doc.aiSpec.boundaryClearanceM * WORLD_PX_PER_M;
 
                 const onEquipDown = (e: React.MouseEvent) => {
-                  if (tool !== 'select' || e.button !== 0) return;
+                  if (tool !== 'select' || printMode || e.button !== 0) return;
                   e.stopPropagation();
                   setSelectedEquipId(eq.id);
                   setSelectedPrimId(null);
                   const wPt = clientToWorld(e.clientX, e.clientY, true);
+                  dragSnapshotRef.current = doc;
+                  dragMovedRef.current = false;
                   dragModeRef.current = {
                     kind: 'equip',
                     id: eq.id,
@@ -2353,7 +2569,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                       rx={2}
                       fill={fillMap[eq.category]}
                       stroke={isSelected ? '#2563eb' : strokeMap[eq.category]}
-                      strokeWidth={isSelected ? 3 : 2}
+                      strokeWidth={isSelected ? Math.max(3, styles.equipmentStrokeWidth + 1) : styles.equipmentStrokeWidth}
                     />
 
                     {/* Subtle internal symbol detail */}
@@ -2443,7 +2659,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                         height={prim.h * WORLD_PX_PER_M}
                         fill="rgba(255,255,255,0.06)"
                         stroke={isSel ? '#2563eb' : prim.color}
-                        strokeWidth={(isSel ? 3 : 1.8) / zoom}
+                        strokeWidth={(isSel ? Math.max(3, (prim.width || 1.8) + 1) : prim.width || 1.8) / zoom}
                         strokeDasharray={prim.dashed ? '6 4' : undefined}
                         className="cursor-pointer"
                         onMouseDown={onPrimDown}
@@ -2460,7 +2676,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                         r={prim.r * WORLD_PX_PER_M}
                         fill="none"
                         stroke={isSel ? '#2563eb' : prim.color}
-                        strokeWidth={(isSel ? 3 : 1.8) / zoom}
+                        strokeWidth={(isSel ? Math.max(3, (prim.width || 1.8) + 1) : prim.width || 1.8) / zoom}
                         strokeDasharray={prim.dashed ? '6 4' : undefined}
                         className="cursor-pointer"
                         onMouseDown={onPrimDown}
@@ -2476,7 +2692,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                         d={d}
                         fill="none"
                         stroke={isSel ? '#2563eb' : prim.color}
-                        strokeWidth={(isSel ? 3 : 2) / zoom}
+                        strokeWidth={(isSel ? Math.max(3, (prim.width || 2) + 1) : prim.width || 2) / zoom}
                         className="cursor-pointer"
                         onMouseDown={onPrimDown}
                         onContextMenu={e => handleContextMenu(e, undefined, prim.id)}
@@ -2487,7 +2703,9 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                     const t = worldToSvg(prim.target);
                     const ePt = worldToSvg(prim.elbow);
                     const dir = ePt.x >= t.x ? 1 : -1;
-                    const shelfX = ePt.x + dir * (Math.max(90, prim.text.length * 10));
+                    const fSize = (prim.fontSizeM || 0.75) * WORLD_PX_PER_M * 0.72;
+                    const shelfX = ePt.x + dir * Math.max(85, prim.text.length * fSize * 0.92);
+                    const lw = prim.width || 1.6;
                     return (
                       <g
                         key={prim.id}
@@ -2502,7 +2720,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                           x2={t.x}
                           y2={t.y}
                           stroke={isSel ? '#2563eb' : prim.color}
-                          strokeWidth={(isSel ? 2.6 : 1.5) / zoom}
+                          strokeWidth={(isSel ? lw + 1 : lw) / zoom}
                           markerEnd="url(#cad-arrow)"
                         />
                         <line
@@ -2511,12 +2729,12 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                           x2={shelfX}
                           y2={ePt.y}
                           stroke={isSel ? '#2563eb' : prim.color}
-                          strokeWidth={(isSel ? 2.6 : 1.5) / zoom}
+                          strokeWidth={(isSel ? lw + 1 : lw) / zoom}
                         />
                         <text
                           x={dir > 0 ? ePt.x + 4 : shelfX + 4}
                           y={ePt.y - 4}
-                          fontSize={11}
+                          fontSize={fSize}
                           fontWeight="700"
                           fill={isSel ? '#2563eb' : prim.color}
                         >
@@ -2550,6 +2768,11 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                     const distM = Math.hypot(prim.p2.x - prim.p1.x, prim.p2.y - prim.p1.y);
                     const mx = (a.x + b.x) / 2;
                     const my = (a.y + b.y) / 2;
+                    const dw = prim.width || 1.8;
+                    const dFont = ((prim.fontSizeM || 0.65) * 14.5) / zoom;
+                    const boxW = Math.max(66, dFont * 6.8 * zoom) / zoom;
+                    const boxH = Math.max(15, dFont * 1.55 * zoom) / zoom;
+                    const col = isSel ? '#2563eb' : prim.color;
                     return (
                       <g
                         key={prim.id}
@@ -2562,29 +2785,29 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                           y1={a.y}
                           x2={b.x}
                           y2={b.y}
-                          stroke={isSel ? '#2563eb' : prim.color}
-                          strokeWidth={(isSel ? 2.8 : 1.8) / zoom}
+                          stroke={col}
+                          strokeWidth={(isSel ? dw + 1 : dw) / zoom}
                         />
-                        <circle cx={a.x} cy={a.y} r={3 / zoom} fill={prim.color} />
-                        <circle cx={b.x} cy={b.y} r={3 / zoom} fill={prim.color} />
+                        <circle cx={a.x} cy={a.y} r={(dw + 1.5) / zoom} fill={col} />
+                        <circle cx={b.x} cy={b.y} r={(dw + 1.5) / zoom} fill={col} />
                         <rect
-                          x={mx - 36 / zoom}
-                          y={my - 18 / zoom}
-                          width={72 / zoom}
-                          height={15 / zoom}
+                          x={mx - boxW / 2}
+                          y={my - boxH - 3 / zoom}
+                          width={boxW}
+                          height={boxH}
                           rx={3 / zoom}
-                          fill="#ecfdf5"
-                          stroke="#059669"
-                          strokeWidth={0.9 / zoom}
+                          fill="rgba(255,255,255,0.95)"
+                          stroke={col}
+                          strokeWidth={1 / zoom}
                         />
                         <text
                           x={mx}
-                          y={my - 7.5 / zoom}
+                          y={my - 6 / zoom}
                           textAnchor="middle"
-                          fontSize={9.5 / zoom}
+                          fontSize={dFont}
                           fontWeight="800"
                           fontFamily="monospace"
-                          fill="#065f46"
+                          fill={col}
                         >
                           {distM.toFixed(2)}m
                         </text>
@@ -2690,6 +2913,150 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                 </g>
               )}
 
+              {/* LAYER 7B: LIVE SMART DISTANCE GUIDES (境界線・フェンス・最寄り機器へのリアルタイム距離表示) */}
+              {liveGuides && !printMode && (
+                <g data-live-guides="true" pointerEvents="none">
+                  {/* Distance to Red 境界線 */}
+                  {liveGuides.toBoundary && (
+                    (() => {
+                      const a = worldToSvg(liveGuides.toBoundary.fromPt);
+                      const b = worldToSvg(liveGuides.toBoundary.toPt);
+                      const mx = (a.x + b.x) / 2;
+                      const my = (a.y + b.y) / 2;
+                      const col = !liveGuides.toBoundary.inside ? '#dc2626' : '#e11d48';
+                      return (
+                        <g>
+                          <line
+                            x1={a.x}
+                            y1={a.y}
+                            x2={b.x}
+                            y2={b.y}
+                            stroke={col}
+                            strokeWidth={1.8 / zoom}
+                            strokeDasharray={`${4 / zoom} ${3 / zoom}`}
+                          />
+                          <circle cx={a.x} cy={a.y} r={2.8 / zoom} fill={col} />
+                          <circle cx={b.x} cy={b.y} r={2.8 / zoom} fill={col} />
+                          <rect
+                            x={mx - 42 / zoom}
+                            y={my - 9 / zoom}
+                            width={84 / zoom}
+                            height={15 / zoom}
+                            rx={3 / zoom}
+                            fill="#fff1f2"
+                            stroke={col}
+                            strokeWidth={1 / zoom}
+                          />
+                          <text
+                            x={mx}
+                            y={my + 1.5 / zoom}
+                            textAnchor="middle"
+                            fontSize={9 / zoom}
+                            fontWeight="800"
+                            fontFamily="monospace"
+                            fill={col}
+                          >
+                            境界 {liveGuides.toBoundary.distM.toFixed(2)}m
+                          </text>
+                        </g>
+                      );
+                    })()
+                  )}
+
+                  {/* Distance to フェンス */}
+                  {liveGuides.toFence && (
+                    (() => {
+                      const a = worldToSvg(liveGuides.toFence.fromPt);
+                      const b = worldToSvg(liveGuides.toFence.toPt);
+                      const mx = (a.x + b.x) / 2;
+                      const my = (a.y + b.y) / 2 + 17 / zoom;
+                      const col = '#15803d';
+                      return (
+                        <g>
+                          <line
+                            x1={a.x}
+                            y1={a.y}
+                            x2={b.x}
+                            y2={b.y}
+                            stroke={col}
+                            strokeWidth={1.5 / zoom}
+                            strokeDasharray={`${3 / zoom} ${2 / zoom}`}
+                          />
+                          <rect
+                            x={mx - 46 / zoom}
+                            y={my - 9 / zoom}
+                            width={92 / zoom}
+                            height={15 / zoom}
+                            rx={3 / zoom}
+                            fill="#f0fdf4"
+                            stroke={col}
+                            strokeWidth={1 / zoom}
+                          />
+                          <text
+                            x={mx}
+                            y={my + 1.5 / zoom}
+                            textAnchor="middle"
+                            fontSize={8.5 / zoom}
+                            fontWeight="800"
+                            fontFamily="monospace"
+                            fill={col}
+                          >
+                            ﾌｪﾝｽ {liveGuides.toFence.distM.toFixed(2)}m
+                          </text>
+                        </g>
+                      );
+                    })()
+                  )}
+
+                  {/* Distance to Nearest 1-2 Equipment Neighbors */}
+                  {liveGuides.toNeighbors.map(nb => {
+                    const a = worldToSvg(nb.fromPt);
+                    const b = worldToSvg(nb.toPt);
+                    const mx = (a.x + b.x) / 2;
+                    const my = (a.y + b.y) / 2;
+                    const col = nb.overlapping ? '#dc2626' : '#2563eb';
+                    const labelText = `${nb.otherLabel}: ${nb.distM.toFixed(2)}m`;
+                    const boxW = Math.max(82, labelText.length * 6.4) / zoom;
+                    return (
+                      <g key={nb.otherId}>
+                        <line
+                          x1={a.x}
+                          y1={a.y}
+                          x2={b.x}
+                          y2={b.y}
+                          stroke={col}
+                          strokeWidth={1.8 / zoom}
+                          strokeDasharray={`${5 / zoom} ${3 / zoom}`}
+                        />
+                        <circle cx={a.x} cy={a.y} r={3 / zoom} fill={col} />
+                        <circle cx={b.x} cy={b.y} r={3 / zoom} fill={col} />
+                        <rect
+                          x={mx - boxW / 2}
+                          y={my - 9 / zoom}
+                          width={boxW}
+                          height={15 / zoom}
+                          rx={3 / zoom}
+                          fill="#eff6ff"
+                          stroke={col}
+                          strokeWidth={1 / zoom}
+                        />
+                        <text
+                          x={mx}
+                          y={my + 1.5 / zoom}
+                          textAnchor="middle"
+                          fontSize={8.8 / zoom}
+                          fontWeight="800"
+                          fontFamily="monospace"
+                          fill={col}
+                        >
+                          {labelText}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
+
               {/* LAYER 8: AUTOCAD-STYLE PLOT WINDOW (PRINT FRAME SELECTION OVERLAY) */}
               {printMode && (() => {
                 const f = printMode.frame;
@@ -2742,19 +3109,19 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                         pointerEvents="none"
                       />
                     ))}
-                    {/* Frame dimension & estimated print scale badge */}
-                    <g transform={`translate(${fx}, ${fy - 22 / zoom})`} pointerEvents="none">
+                    {/* Frame dimension & estimated print scale badge (inside top-left so it never clips) */}
+                    <g transform={`translate(${fx + 6 / zoom}, ${fy + 6 / zoom})`} pointerEvents="none">
                       <rect
                         x={0}
                         y={0}
-                        width={235 / zoom}
-                        height={18 / zoom}
+                        width={240 / zoom}
+                        height={19 / zoom}
                         rx={4 / zoom}
                         fill="#2563eb"
                       />
                       <text
                         x={8 / zoom}
-                        y={12.5 / zoom}
+                        y={13 / zoom}
                         fontSize={10.5 / zoom}
                         fontWeight="800"
                         fontFamily="monospace"
@@ -2914,6 +3281,174 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                   </div>
                 </div>
 
+                {/* Live Distance Readout & Precision Spacing Controls (境界線・フェンス・他機器への距離指定) */}
+                {liveGuides && (
+                  <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200 space-y-2.5">
+                    <div className="text-[10.5px] font-bold text-[#002B49] flex items-center justify-between">
+                      <span>リアルタイム距離計測</span>
+                      <span className="font-mono text-[9.5px] text-blue-700">ドラッグ中も自動更新</span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-1 text-[11px] font-mono bg-white p-2 rounded-lg border border-blue-100">
+                      {liveGuides.toBoundary && (
+                        <div className="flex justify-between">
+                          <span className="text-rose-700 font-sans font-bold">境界線 (赤) まで:</span>
+                          <strong className="text-rose-700">{liveGuides.toBoundary.distM.toFixed(2)} m</strong>
+                        </div>
+                      )}
+                      {liveGuides.toFence && (
+                        <div className="flex justify-between">
+                          <span className="text-emerald-700 font-sans font-bold">フェンス まで:</span>
+                          <strong className="text-emerald-700">{liveGuides.toFence.distM.toFixed(2)} m</strong>
+                        </div>
+                      )}
+                      {liveGuides.toNeighbors[0] && (
+                        <div className="flex justify-between">
+                          <span className="text-blue-700 font-sans font-bold truncate max-w-[140px]">
+                            最寄り ({liveGuides.toNeighbors[0].otherLabel}):
+                          </span>
+                          <strong className="text-blue-700">{liveGuides.toNeighbors[0].distM.toFixed(2)} m</strong>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* A. Set Exact Distance to 境界線 or フェンス */}
+                    <div className="space-y-1.5 pt-1 border-t border-blue-200/70">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[10px] font-bold text-slate-700">境界線/フェンスから指定配置</span>
+                        <div className="flex bg-white rounded border border-slate-200 p-0.5 text-[9.5px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() => setSpacingTargetKind('boundary')}
+                            className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                              spacingTargetKind === 'boundary' ? 'bg-rose-600 text-white' : 'text-slate-600'
+                            }`}
+                          >
+                            境界線
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSpacingTargetKind('fence')}
+                            className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                              spacingTargetKind === 'fence' ? 'bg-emerald-600 text-white' : 'text-slate-600'
+                            }`}
+                          >
+                            フェンス
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          value={spacingBoundDistM}
+                          onChange={e => setSpacingBoundDistM(e.target.value)}
+                          className="w-16 px-1.5 py-1 border border-slate-300 rounded font-mono text-xs bg-white"
+                        />
+                        <span className="text-[10px] font-mono text-slate-500">m</span>
+                        {['1.0', '1.5', '3.0'].map(v => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() => setSpacingBoundDistM(v)}
+                            className="px-1.5 py-0.5 rounded bg-white border border-slate-200 hover:bg-slate-100 text-[10px] font-mono font-bold text-slate-700 cursor-pointer"
+                          >
+                            {v}m
+                          </button>
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(
+                          [
+                            { side: 'top', label: '上辺から' },
+                            { side: 'bottom', label: '下辺から' },
+                            { side: 'left', label: '左辺から' },
+                            { side: 'right', label: '右辺から' }
+                          ] as const
+                        ).map(b => (
+                          <button
+                            key={b.side}
+                            type="button"
+                            onClick={() =>
+                              alignEquipmentToPerimeter(
+                                selectedEquip.id,
+                                b.side,
+                                spacingTargetKind,
+                                parseFloat(spacingBoundDistM) || 0
+                              )
+                            }
+                            className="py-1 rounded bg-white hover:bg-[#002B49] hover:text-white border border-slate-300 text-[10px] font-bold text-slate-700 cursor-pointer transition-colors"
+                          >
+                            {b.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* B. Set Exact Distance to Another Equipment Item */}
+                    {doc.equipment.length > 1 && (
+                      <div className="space-y-1.5 pt-1.5 border-t border-blue-200/70">
+                        <span className="block text-[10px] font-bold text-slate-700">他機器からの離隔距離を指定配置</span>
+                        <div className="flex gap-1">
+                          <select
+                            value={
+                              spacingRefEquipId && doc.equipment.some(e => e.id === spacingRefEquipId && e.id !== selectedEquip.id)
+                                ? spacingRefEquipId
+                                : doc.equipment.find(e => e.id !== selectedEquip.id)?.id || ''
+                            }
+                            onChange={e => setSpacingRefEquipId(e.target.value)}
+                            className="flex-1 px-1.5 py-1 border border-slate-300 rounded text-[11px] bg-white font-semibold min-w-0"
+                          >
+                            {doc.equipment
+                              .filter(e => e.id !== selectedEquip.id)
+                              .map(other => (
+                                <option key={other.id} value={other.id}>
+                                  {other.label}
+                                </option>
+                              ))}
+                          </select>
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            value={spacingEquipDistM}
+                            onChange={e => setSpacingEquipDistM(e.target.value)}
+                            className="w-14 px-1.5 py-1 border border-slate-300 rounded font-mono text-xs bg-white"
+                          />
+                          <span className="self-center text-[10px] font-mono text-slate-500">m</span>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1">
+                          {(
+                            [
+                              { dir: 'left', label: '左隣へ' },
+                              { dir: 'right', label: '右隣へ' },
+                              { dir: 'top', label: '上側へ' },
+                              { dir: 'bottom', label: '下側へ' }
+                            ] as const
+                          ).map(b => (
+                            <button
+                              key={b.dir}
+                              type="button"
+                              onClick={() => {
+                                const refId =
+                                  spacingRefEquipId && doc.equipment.some(e => e.id === spacingRefEquipId && e.id !== selectedEquip.id)
+                                    ? spacingRefEquipId
+                                    : doc.equipment.find(e => e.id !== selectedEquip.id)?.id;
+                                if (refId) {
+                                  alignEquipmentToOther(selectedEquip.id, refId, b.dir, parseFloat(spacingEquipDistM) || 0);
+                                }
+                              }}
+                              className="py-1 rounded bg-white hover:bg-blue-600 hover:text-white border border-blue-300 text-[10px] font-bold text-blue-800 cursor-pointer transition-colors"
+                            >
+                              {b.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="flex gap-2 pt-2 border-t border-slate-100">
                   <button
                     type="button"
@@ -2994,6 +3529,133 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                       <option value="dots_concrete">ドット（砕石・舗装）</option>
                     </select>
                   </div>
+                )}
+
+                {/* Color Picker for Text, Leader, Dim, Line, Rect, Circle, Arc */}
+                {selectedPrim.type !== 'hatch' && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] font-bold text-slate-500">色（文字・線・寸法カラー）</label>
+                      <input
+                        type="color"
+                        value={selectedPrim.color}
+                        onChange={e => {
+                          const c = e.target.value;
+                          commitDoc(prev => ({
+                            ...prev,
+                            primitives: prev.primitives.map(p =>
+                              p.id === selectedPrim.id && p.type !== 'hatch' ? { ...p, color: c } : p
+                            )
+                          }));
+                        }}
+                        className="w-6 h-5 p-0 border border-slate-300 rounded cursor-pointer"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {CAD_COLOR_SWATCHES.map(col => (
+                        <button
+                          key={col}
+                          type="button"
+                          onClick={() =>
+                            commitDoc(prev => ({
+                              ...prev,
+                              primitives: prev.primitives.map(p =>
+                                p.id === selectedPrim.id && p.type !== 'hatch' ? { ...p, color: col } : p
+                              )
+                            }))
+                          }
+                          style={{ backgroundColor: col }}
+                          className={`w-5 h-5 rounded-full cursor-pointer border-2 ${
+                            selectedPrim.color.toLowerCase() === col.toLowerCase()
+                              ? 'border-amber-400 scale-110 shadow'
+                              : 'border-slate-300'
+                          }`}
+                          title={col}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Line Width Slider (for Line, Rect, Circle, Arc, Leader, Dimension) */}
+                {selectedPrim.type !== 'text' && selectedPrim.type !== 'hatch' && (
+                  <div>
+                    <div className="flex justify-between text-[10px] font-bold text-slate-500 mb-0.5">
+                      <span>線幅（印刷時の太さ）</span>
+                      <span className="font-mono text-slate-700">{(selectedPrim.width || 1.8).toFixed(1)} px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.8"
+                      max="6.0"
+                      step="0.2"
+                      value={selectedPrim.width || 1.8}
+                      onChange={e => {
+                        const w = parseFloat(e.target.value);
+                        commitDoc(prev => ({
+                          ...prev,
+                          primitives: prev.primitives.map(p =>
+                            p.id === selectedPrim.id && p.type !== 'text' && p.type !== 'hatch' ? { ...p, width: w } : p
+                          )
+                        }));
+                      }}
+                      className="w-full accent-[#002B49]"
+                    />
+                  </div>
+                )}
+
+                {/* Font Size Slider (for Text, Leader, Dimension) */}
+                {(selectedPrim.type === 'text' || selectedPrim.type === 'leader' || selectedPrim.type === 'dimension') && (
+                  <div>
+                    <div className="flex justify-between text-[10px] font-bold text-slate-500 mb-0.5">
+                      <span>文字サイズ</span>
+                      <span className="font-mono text-slate-700">
+                        {(selectedPrim.fontSizeM || (selectedPrim.type === 'dimension' ? 0.65 : 0.85)).toFixed(2)} m
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.35"
+                      max="2.5"
+                      step="0.05"
+                      value={selectedPrim.fontSizeM || (selectedPrim.type === 'dimension' ? 0.65 : 0.85)}
+                      onChange={e => {
+                        const fs = parseFloat(e.target.value);
+                        commitDoc(prev => ({
+                          ...prev,
+                          primitives: prev.primitives.map(p =>
+                            p.id === selectedPrim.id && (p.type === 'text' || p.type === 'leader' || p.type === 'dimension')
+                              ? { ...p, fontSizeM: fs }
+                              : p
+                          )
+                        }));
+                      }}
+                      className="w-full accent-[#002B49]"
+                    />
+                  </div>
+                )}
+
+                {/* Dashed Toggle (for Line, Rect, Circle) */}
+                {(selectedPrim.type === 'line' || selectedPrim.type === 'rect' || selectedPrim.type === 'circle') && (
+                  <label className="flex items-center justify-between text-xs font-semibold text-slate-700 cursor-pointer">
+                    <span>破線表示 (Dashed)</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedPrim.dashed)}
+                      onChange={e => {
+                        const d = e.target.checked;
+                        commitDoc(prev => ({
+                          ...prev,
+                          primitives: prev.primitives.map(p =>
+                            p.id === selectedPrim.id && (p.type === 'line' || p.type === 'rect' || p.type === 'circle')
+                              ? { ...p, dashed: d }
+                              : p
+                          )
+                        }));
+                      }}
+                      className="rounded accent-[#002B49]"
+                    />
+                  </label>
                 )}
 
                 <button
@@ -3119,6 +3781,140 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                     />
                   </div>
                 )}
+
+                {/* 2B. Line Width, Red 境界線, フェンス & Dim/Text Default Style Controls */}
+                <div className="p-3 rounded-xl bg-rose-50/40 border border-rose-200/80 space-y-2.5">
+                  <div className="text-[11px] font-bold text-[#002B49] flex items-center justify-between">
+                    <span>境界線(赤)・フェンス・線幅設定</span>
+                    <span className="text-[9.5px] font-mono text-rose-700">印刷品質調整</span>
+                  </div>
+
+                  {/* Boundary Line (境界線) */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[10.5px]">
+                      <span className="font-bold text-rose-700">敷地境界線（外周）</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-[10px] text-slate-600">{styles.boundaryWidth.toFixed(1)}px</span>
+                        <input
+                          type="color"
+                          value={styles.boundaryColor}
+                          onChange={e => updateStyles({ boundaryColor: e.target.value })}
+                          className="w-5 h-4 p-0 border border-slate-300 rounded cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min="1.0"
+                      max="6.0"
+                      step="0.2"
+                      value={styles.boundaryWidth}
+                      onChange={e => updateStyles({ boundaryWidth: parseFloat(e.target.value) })}
+                      className="w-full accent-rose-600"
+                    />
+                  </div>
+
+                  {/* Fence (フェンス) */}
+                  <div className="space-y-1 pt-1.5 border-t border-rose-200/60">
+                    <div className="flex items-center justify-between text-[10.5px]">
+                      <label className="flex items-center gap-1.5 font-bold text-emerald-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={styles.fenceEnabled}
+                          onChange={e => updateStyles({ fenceEnabled: e.target.checked })}
+                          className="rounded accent-emerald-600"
+                        />
+                        <span>フェンス表示</span>
+                      </label>
+                      <div className="flex items-center gap-1">
+                        <span className="text-[9.5px] text-slate-500">境界から</span>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          max="5"
+                          value={styles.fenceInsetM}
+                          onChange={e => updateStyles({ fenceInsetM: Math.max(0, parseFloat(e.target.value) || 0) })}
+                          className="w-12 px-1 py-0.5 border border-slate-300 rounded font-mono text-[10.5px] bg-white"
+                        />
+                        <span className="text-[9.5px] font-mono text-slate-500">m</span>
+                        <input
+                          type="color"
+                          value={styles.fenceColor}
+                          onChange={e => updateStyles({ fenceColor: e.target.value })}
+                          className="w-5 h-4 p-0 border border-slate-300 rounded cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                    {styles.fenceEnabled && (
+                      <input
+                        type="range"
+                        min="0.8"
+                        max="4.5"
+                        step="0.2"
+                        value={styles.fenceWidth}
+                        onChange={e => updateStyles({ fenceWidth: parseFloat(e.target.value) })}
+                        className="w-full accent-emerald-600"
+                        title={`フェンス線幅 ${styles.fenceWidth}px`}
+                      />
+                    )}
+                  </div>
+
+                  {/* Equipment Outline, New Line & Dim Default Width/Color */}
+                  <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-rose-200/60 text-[10px]">
+                    <div>
+                      <div className="flex justify-between font-bold text-slate-600">
+                        <span>機器枠線幅</span>
+                        <span className="font-mono">{styles.equipmentStrokeWidth.toFixed(1)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="1.0"
+                        max="4.5"
+                        step="0.2"
+                        value={styles.equipmentStrokeWidth}
+                        onChange={e => updateStyles({ equipmentStrokeWidth: parseFloat(e.target.value) })}
+                        className="w-full accent-[#002B49]"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex justify-between font-bold text-slate-600">
+                        <span>新規作図線幅</span>
+                        <span className="font-mono">{activeStrokeWidth.toFixed(1)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.8"
+                        max="5.0"
+                        step="0.2"
+                        value={activeStrokeWidth}
+                        onChange={e => setActiveStrokeWidth(parseFloat(e.target.value))}
+                        className="w-full accent-[#002B49]"
+                      />
+                    </div>
+                    <div className="col-span-2 flex items-center justify-between pt-0.5">
+                      <span className="font-bold text-slate-600">新規 Dim (寸法) 色・太さ</span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="color"
+                          value={styles.dimColor}
+                          onChange={e => updateStyles({ dimColor: e.target.value })}
+                          className="w-5 h-4 p-0 border border-slate-300 rounded cursor-pointer"
+                        />
+                        <input
+                          type="range"
+                          min="0.8"
+                          max="4.5"
+                          step="0.2"
+                          value={styles.dimWidth}
+                          onChange={e => updateStyles({ dimWidth: parseFloat(e.target.value) })}
+                          className="w-16 accent-emerald-700"
+                        />
+                        <span className="font-mono text-slate-600">{styles.dimWidth.toFixed(1)}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
 
                 {/* 3. AI Auto-Layout Equipment Dimensions */}
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">

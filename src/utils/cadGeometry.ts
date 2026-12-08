@@ -448,7 +448,7 @@ export function getMapTileUrl(layer: SatelliteMapLayer, z: number, tx: number, t
   if (layer === 'hybrid') {
     return {
       url: `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${ty}/${tx}`,
-      overlayUrl: `https://basemaps.cartocdn.com/rastertiles/voyager_only_labels/${z}/${tx}/${ty}.png`
+      overlayUrl: `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/${z}/${ty}/${tx}`
     };
   }
   // esri_hd (supports Z13-Z19 crisp imagery)
@@ -563,4 +563,198 @@ export async function searchJapanAddress(query: string): Promise<JapanAddressRes
     lon: Number(item?.geometry?.coordinates?.[0] || 0),
     lat: Number(item?.geometry?.coordinates?.[1] || 0)
   })).filter(r => Number.isFinite(r.lat) && Number.isFinite(r.lon) && r.lat !== 0);
+}
+
+/**
+ * Inset a closed polygon inward by `insetM` meters (for drawing フェンス inside 境界線).
+ * Handles both clockwise and counter-clockwise winding cleanly.
+ */
+export function insetPolygon(poly: Point2D[], insetM: number): Point2D[] {
+  if (poly.length < 3 || insetM <= 0.01) return poly;
+  // Signed area in Y-down screen space: positive = clockwise, negative = counter-clockwise
+  let signed2 = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    signed2 += a.x * b.y - b.x * a.y;
+  }
+  const cw = signed2 > 0;
+  const n = poly.length;
+
+  // Compute offset edge lines
+  const lines: { p: Point2D; dx: number; dy: number }[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    // Inward normal for Y-down coordinates: CW => (-dy, dx), CCW => (dy, -dx)
+    const nx = cw ? -dy / len : dy / len;
+    const ny = cw ? dx / len : -dx / len;
+    lines.push({
+      p: { x: a.x + nx * insetM, y: a.y + ny * insetM },
+      dx,
+      dy
+    });
+  }
+
+  const out: Point2D[] = [];
+  for (let i = 0; i < n; i++) {
+    const l1 = lines[(i - 1 + n) % n];
+    const l2 = lines[i];
+    const cross = l1.dx * l2.dy - l1.dy * l2.dx;
+    if (Math.abs(cross) < 1e-6) {
+      out.push(l2.p);
+      continue;
+    }
+    const rx = l2.p.x - l1.p.x;
+    const ry = l2.p.y - l1.p.y;
+    const t = (rx * l2.dy - ry * l2.dx) / cross;
+    const ix = l1.p.x + t * l1.dx;
+    const iy = l1.p.y + t * l1.dy;
+    // Clamp miter spikes on sharp corners
+    const orig = poly[i];
+    const miterDist = Math.hypot(ix - orig.x, iy - orig.y);
+    if (miterDist > insetM * 4) {
+      const k = (insetM * 2) / miterDist;
+      out.push({ x: Number((orig.x + (ix - orig.x) * k).toFixed(2)), y: Number((orig.y + (iy - orig.y) * k).toFixed(2)) });
+    } else {
+      out.push({ x: Number(ix.toFixed(2)), y: Number(iy.toFixed(2)) });
+    }
+  }
+  return out;
+}
+
+/** Nearest point on segment AB to point P */
+export function nearestPointOnSegment(p: Point2D, a: Point2D, b: Point2D): { point: Point2D; dist: number } {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  if (len2 < 1e-12) return { point: a, dist: Math.hypot(p.x - a.x, p.y - a.y) };
+  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  const q = { x: a.x + t * dx, y: a.y + t * dy };
+  return { point: q, dist: Math.hypot(p.x - q.x, p.y - q.y) };
+}
+
+/** Sample perimeter points of a rotated equipment box (4 corners + 4 edge midpoints + quarter points) */
+function sampleBoxPerimeter(item: CadEquipmentItem): Point2D[] {
+  const c = getEquipmentCorners(item);
+  const pts: Point2D[] = [];
+  for (let i = 0; i < 4; i++) {
+    const a = c[i];
+    const b = c[(i + 1) % 4];
+    pts.push(a);
+    pts.push({ x: a.x + (b.x - a.x) * 0.25, y: a.y + (b.y - a.y) * 0.25 });
+    pts.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    pts.push({ x: a.x + (b.x - a.x) * 0.75, y: a.y + (b.y - a.y) * 0.75 });
+  }
+  return pts;
+}
+
+/** Find shortest connector pair from box perimeter to polygon edges */
+function nearestBoxToPolygonConnector(
+  item: CadEquipmentItem,
+  poly: Point2D[]
+): { distM: number; fromPt: Point2D; toPt: Point2D; inside: boolean } | null {
+  if (poly.length < 3) return null;
+  const samples = sampleBoxPerimeter(item);
+  const allInside = samples.every(pt => isPointInPolygon(pt, poly));
+  let best = { distM: Infinity, fromPt: samples[0], toPt: poly[0] };
+  for (const s of samples) {
+    for (let i = 0; i < poly.length; i++) {
+      const hit = nearestPointOnSegment(s, poly[i], poly[(i + 1) % poly.length]);
+      if (hit.dist < best.distM) {
+        best = { distM: hit.dist, fromPt: s, toPt: hit.point };
+      }
+    }
+  }
+  return { ...best, inside: allInside };
+}
+
+/** Find shortest connector pair between two rotated boxes */
+function nearestBoxToBoxConnector(
+  a: CadEquipmentItem,
+  b: CadEquipmentItem
+): { distM: number; fromPt: Point2D; toPt: Point2D; overlapping: boolean } {
+  const ca = getEquipmentCorners(a);
+  const cb = getEquipmentCorners(b);
+  const sa = sampleBoxPerimeter(a);
+  const sb = sampleBoxPerimeter(b);
+  const overlapping =
+    isPointInPolygon({ x: a.x, y: a.y }, cb) ||
+    isPointInPolygon({ x: b.x, y: b.y }, ca) ||
+    ca.some(p => isPointInPolygon(p, cb)) ||
+    cb.some(p => isPointInPolygon(p, ca));
+
+  let best = { distM: Infinity, fromPt: { x: a.x, y: a.y }, toPt: { x: b.x, y: b.y } };
+  for (const pa of sa) {
+    for (let i = 0; i < 4; i++) {
+      const hit = nearestPointOnSegment(pa, cb[i], cb[(i + 1) % 4]);
+      if (hit.dist < best.distM) {
+        best = { distM: hit.dist, fromPt: pa, toPt: hit.point };
+      }
+    }
+  }
+  for (const pb of sb) {
+    for (let i = 0; i < 4; i++) {
+      const hit = nearestPointOnSegment(pb, ca[i], ca[(i + 1) % 4]);
+      if (hit.dist < best.distM) {
+        best = { distM: hit.dist, fromPt: hit.point, toPt: pb };
+      }
+    }
+  }
+  return { ...best, distM: overlapping ? 0 : best.distM, overlapping };
+}
+
+export interface LiveDistanceGuides {
+  toBoundary: { distM: number; fromPt: Point2D; toPt: Point2D; inside: boolean } | null;
+  toFence: { distM: number; fromPt: Point2D; toPt: Point2D; inside: boolean } | null;
+  toNeighbors: {
+    otherId: string;
+    otherLabel: string;
+    distM: number;
+    fromPt: Point2D;
+    toPt: Point2D;
+    overlapping: boolean;
+  }[];
+}
+
+/** Compute live smart distance measurement guides when selecting or dragging any equipment */
+export function computeEquipmentLiveDistances(
+  target: CadEquipmentItem,
+  allEquip: CadEquipmentItem[],
+  sitePoly: Point2D[],
+  fencePoly: Point2D[] | null
+): LiveDistanceGuides {
+  const toBoundary = nearestBoxToPolygonConnector(target, sitePoly);
+  const toFence = fencePoly && fencePoly.length >= 3 ? nearestBoxToPolygonConnector(target, fencePoly) : null;
+
+  const others = allEquip
+    .filter(e => e.id !== target.id)
+    .map(other => {
+      const conn = nearestBoxToBoxConnector(target, other);
+      return {
+        otherId: other.id,
+        otherLabel: other.label,
+        ...conn
+      };
+    })
+    .sort((a, b) => a.distM - b.distM);
+
+  // Pick nearest 2 neighbors (within 25m) for clean, readable smart guides
+  const toNeighbors = others.filter((o, idx) => idx === 0 || (idx === 1 && o.distM <= 20));
+  return { toBoundary, toFence, toNeighbors };
+}
+
+/** Get axis-aligned bounding half-extents of a rotated equipment item */
+export function getRotatedHalfExtents(item: Pick<CadEquipmentItem, 'w' | 'd' | 'angleDeg'>): { hx: number; hy: number } {
+  const rad = (item.angleDeg * Math.PI) / 180;
+  const c = Math.abs(Math.cos(rad));
+  const s = Math.abs(Math.sin(rad));
+  return {
+    hx: (item.w * c + item.d * s) / 2,
+    hy: (item.w * s + item.d * c) / 2
+  };
 }

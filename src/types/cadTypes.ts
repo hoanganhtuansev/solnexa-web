@@ -42,13 +42,43 @@ export type HatchPatternType = 'diagonal_red' | 'diagonal_gray' | 'cross_blue' |
 
 export type CadPrimitive =
   | { id: string; type: 'line'; x1: number; y1: number; x2: number; y2: number; color: string; dashed?: boolean; width?: number }
-  | { id: string; type: 'rect'; x: number; y: number; w: number; h: number; color: string; dashed?: boolean }
-  | { id: string; type: 'circle'; cx: number; cy: number; r: number; color: string; dashed?: boolean }
-  | { id: string; type: 'arc'; p1: Point2D; p2: Point2D; p3: Point2D; color: string }
-  | { id: string; type: 'hatch'; points: Point2D[]; pattern: HatchPatternType; label?: string }
-  | { id: string; type: 'leader'; target: Point2D; elbow: Point2D; text: string; color: string }
+  | { id: string; type: 'rect'; x: number; y: number; w: number; h: number; color: string; dashed?: boolean; width?: number }
+  | { id: string; type: 'circle'; cx: number; cy: number; r: number; color: string; dashed?: boolean; width?: number }
+  | { id: string; type: 'arc'; p1: Point2D; p2: Point2D; p3: Point2D; color: string; width?: number }
+  | { id: string; type: 'hatch'; points: Point2D[]; pattern: HatchPatternType; label?: string; width?: number }
+  | { id: string; type: 'leader'; target: Point2D; elbow: Point2D; text: string; color: string; width?: number; fontSizeM?: number }
   | { id: string; type: 'text'; x: number; y: number; text: string; fontSizeM: number; color: string }
-  | { id: string; type: 'dimension'; p1: Point2D; p2: Point2D; color: string };
+  | { id: string; type: 'dimension'; p1: Point2D; p2: Point2D; color: string; width?: number; fontSizeM?: number };
+
+export interface CadLineStyles {
+  boundaryColor: string;     // Default '#dc2626' (Red 敷地境界線)
+  boundaryWidth: number;     // Stroke width px (1.0 - 6.0)
+  fenceEnabled: boolean;     // Show inner フェンス line
+  fenceInsetM: number;       // Offset inward from 境界線 in meters (default 0.5m)
+  fenceColor: string;        // Default '#15803d'
+  fenceWidth: number;        // Stroke width px (1.0 - 4.5)
+  equipmentStrokeWidth: number; // Equipment outline width px (1.0 - 4.5)
+  dimColor: string;          // Default '#047857'
+  dimWidth: number;          // Default 1.8
+  textColor: string;         // Default '#0f172a'
+  textSizeM: number;         // Default 0.9
+  drawWidth: number;         // Active line/shape drawing width (default 2.0)
+}
+
+export const DEFAULT_CAD_LINE_STYLES: CadLineStyles = {
+  boundaryColor: '#dc2626',
+  boundaryWidth: 2.8,
+  fenceEnabled: true,
+  fenceInsetM: 0.5,
+  fenceColor: '#15803d',
+  fenceWidth: 1.8,
+  equipmentStrokeWidth: 2.0,
+  dimColor: '#047857',
+  dimWidth: 1.8,
+  textColor: '#0f172a',
+  textSizeM: 0.9,
+  drawWidth: 2.0
+};
 
 export type SatelliteMapLayer = 'gsi_photo' | 'esri_hd' | 'hybrid' | 'gsi_pale';
 
@@ -91,8 +121,9 @@ export interface AiLayoutSpec {
 
 export interface HaichiCadDocument {
   underlay: UnderlayLayer;
-  sitePolygon: Point2D[]; // Closed polygon in meters
+  sitePolygon: Point2D[]; // Closed polygon in meters (境界線)
   equipment: CadEquipmentItem[];
   primitives: CadPrimitive[];
   aiSpec: AiLayoutSpec;
+  styles?: CadLineStyles;
 }

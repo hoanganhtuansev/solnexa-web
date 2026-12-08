@@ -5,8 +5,8 @@
  * 100% compatible with AutoCAD and Japan's Jw_cad!
  */
 import { BessProjectState } from '../types/bessProject';
-import { HaichiCadDocument, Point2D } from '../types/cadTypes';
-import { getEquipmentCorners } from './cadGeometry';
+import { DEFAULT_CAD_LINE_STYLES, HaichiCadDocument, Point2D } from '../types/cadTypes';
+import { getEquipmentCorners, insetPolygon } from './cadGeometry';
 
 class MiniCadDxf {
   private out: string[] = [];
@@ -70,16 +70,23 @@ export function exportFullHaichiCadDxf(doc: HaichiCadDocument, project: BessProj
     y: (flipY - p.y) * 1000
   });
 
-  // 1. Site Boundary Polygon
+  // 1. Site Boundary Polygon (境界線 — Red ACI 1) & Optional Inner Fence (フェンス — Green ACI 3)
+  const styles = doc.styles || DEFAULT_CAD_LINE_STYLES;
   if (doc.sitePolygon.length >= 3) {
-    dxf.polygon('SITE_BOUNDARY', doc.sitePolygon.map(toCad), true, 7);
+    dxf.polygon('SITE_BOUNDARY', doc.sitePolygon.map(toCad), true, 1);
+    if (styles.fenceEnabled && styles.fenceInsetM > 0) {
+      const fencePts = insetPolygon(doc.sitePolygon, styles.fenceInsetM);
+      if (fencePts.length >= 3) {
+        dxf.polygon('FENCE', fencePts.map(toCad), true, 3);
+      }
+    }
     // Edge length labels
     for (let i = 0; i < doc.sitePolygon.length; i++) {
       const a = doc.sitePolygon[i];
       const b = doc.sitePolygon[(i + 1) % doc.sitePolygon.length];
       const lenM = Math.hypot(b.x - a.x, b.y - a.y);
       const mid = toCad({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-      dxf.text('DIMENSIONS', mid.x, mid.y + 300, 420, `${(lenM * 1000).toFixed(0)}`, 7);
+      dxf.text('DIMENSIONS', mid.x, mid.y + 300, 420, `${(lenM * 1000).toFixed(0)}`, 1);
     }
   }
 
