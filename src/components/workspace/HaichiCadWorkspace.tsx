@@ -38,7 +38,9 @@ import {
   Lock,
   Unlock,
   FileText,
-  Globe
+  Globe,
+  BoxSelect,
+  Eraser
 } from 'lucide-react';
 import {
   BessProjectState,
@@ -66,6 +68,8 @@ import {
   getEquipmentCorners,
   getRotatedHalfExtents,
   insetPolygon,
+  isEquipmentInBox,
+  isPrimitiveInBox,
   latLonToWorld,
   minBoxClearanceToPolygon,
   minGapBetweenBoxes,
@@ -312,11 +316,32 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
   }>(null);
   const [isExportingPrint, setIsExportingPrint] = useState<boolean>(false);
 
-  // Selection & Drawing Buffers
-  const [selectedEquipId, setSelectedEquipId] = useState<string | null>(null);
-  const [selectedPrimId, setSelectedPrimId] = useState<string | null>(null);
+  // Multi-Selection & Drawing Buffers (supports single click, Shift+Click multi-select, Box Select & Area Erase!)
+  const [selectedEquipIds, setSelectedEquipIds] = useState<string[]>([]);
+  const [selectedPrimIds, setSelectedPrimIds] = useState<string[]>([]);
+  const [marqueeBox, setMarqueeBox] = useState<null | {
+    mode: 'select' | 'erase';
+    start: Point2D;
+    end: Point2D;
+    additive: boolean;
+  }>(null);
   const [draftPoints, setDraftPoints] = useState<Point2D[]>([]);
   const [cursorWorld, setCursorWorld] = useState<Point2D>({ x: 0, y: 0 });
+
+  const totalSelectedCount = selectedEquipIds.length + selectedPrimIds.length;
+  const selectedEquipId = selectedEquipIds.length === 1 && selectedPrimIds.length === 0 ? selectedEquipIds[0] : null;
+  const selectedPrimId = selectedPrimIds.length === 1 && selectedEquipIds.length === 0 ? selectedPrimIds[0] : null;
+
+  const setSelectedEquipId = useCallback((id: string | null) => {
+    setSelectedEquipIds(id ? [id] : []);
+  }, []);
+  const setSelectedPrimId = useCallback((id: string | null) => {
+    setSelectedPrimIds(id ? [id] : []);
+  }, []);
+  const clearAllSelection = useCallback(() => {
+    setSelectedEquipIds([]);
+    setSelectedPrimIds([]);
+  }, []);
 
   // Interactive Dragging Refs
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -326,11 +351,12 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
   const dragModeRef = useRef<
     | null
     | { kind: 'pan'; startClientX: number; startClientY: number; origPan: Point2D }
-    | { kind: 'equip'; id: string; startWorld: Point2D; origX: number; origY: number }
+    | { kind: 'equip'; startWorld: Point2D; origPositions: { id: string; x: number; y: number }[] }
     | { kind: 'vertex'; index: number }
     | { kind: 'underlay'; startWorld: Point2D; origOffX: number; origOffY: number }
     | { kind: 'print_draw'; startWorld: Point2D }
     | { kind: 'print_move'; startWorld: Point2D; origFrame: { x: number; y: number; w: number; h: number } }
+    | { kind: 'marquee'; mode: 'select' | 'erase'; startWorld: Point2D; additive: boolean }
   >(null);
 
   // Modals / Popovers / Context Menu State
@@ -686,18 +712,42 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
 
   const deleteSelection = useCallback(
     (equipId?: string | null, primId?: string | null) => {
-      const eId = equipId ?? selectedEquipId;
-      const pId = primId ?? selectedPrimId;
-      if (eId) {
-        commitDoc(prev => ({ ...prev, equipment: prev.equipment.filter(e => e.id !== eId) }), true);
-        setSelectedEquipId(null);
-      } else if (pId) {
-        commitDoc(prev => ({ ...prev, primitives: prev.primitives.filter(p => p.id !== pId) }));
-        setSelectedPrimId(null);
+      if (equipId) {
+        commitDoc(prev => ({ ...prev, equipment: prev.equipment.filter(e => e.id !== equipId) }), true);
+        setSelectedEquipIds(prev => prev.filter(x => x !== equipId));
+        return;
       }
+      if (primId) {
+        commitDoc(prev => ({ ...prev, primitives: prev.primitives.filter(p => p.id !== primId) }));
+        setSelectedPrimIds(prev => prev.filter(x => x !== primId));
+        return;
+      }
+      if (selectedEquipIds.length === 0 && selectedPrimIds.length === 0) return;
+      const eSet = new Set(selectedEquipIds);
+      const pSet = new Set(selectedPrimIds);
+      const count = eSet.size + pSet.size;
+      commitDoc(
+        prev => ({
+          ...prev,
+          equipment: prev.equipment.filter(e => !eSet.has(e.id)),
+          primitives: prev.primitives.filter(p => !pSet.has(p.id))
+        }),
+        eSet.size > 0
+      );
+      setSelectedEquipIds([]);
+      setSelectedPrimIds([]);
+      flashToast(`${count}件のオブジェクトを削除しました（戻す で復元できます）`);
     },
-    [commitDoc, selectedEquipId, selectedPrimId]
+    [commitDoc, flashToast, selectedEquipIds, selectedPrimIds]
   );
+
+  const handleClearAllPrimitives = useCallback(() => {
+    if (doc.primitives.length === 0) return;
+    const n = doc.primitives.length;
+    commitDoc(prev => ({ ...prev, primitives: [] }));
+    setSelectedPrimIds([]);
+    flashToast(`すべての作図（線・文字・引出線・寸法・ハッチ等 ${n}件）を削除しました`);
+  }, [commitDoc, doc.primitives.length, flashToast]);
 
   // AI Auto-Layout Execution
   const handleRunAiLayout = useCallback(
@@ -761,13 +811,15 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
 
       if (e.key === 'Escape') {
         setPrintMode(null);
+        setMarqueeBox(null);
         setDraftPoints([]);
         setContextMenu(null);
+        clearAllSelection();
         setTool('select');
       } else if (e.key === 'Enter' && (tool === 'site_poly' || tool === 'hatch') && draftPoints.length >= 3) {
         e.preventDefault();
         finishPolygonDraft();
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && (selectedEquipId || selectedPrimId)) {
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && totalSelectedCount > 0) {
         e.preventDefault();
         deleteSelection();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
@@ -783,7 +835,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [deleteSelection, draftPoints.length, finishPolygonDraft, handleRedo, handleUndo, rotateSelectedEquip, selectedEquipId, selectedPrimId, tool]);
+  }, [clearAllSelection, deleteSelection, draftPoints.length, finishPolygonDraft, handleRedo, handleUndo, rotateSelectedEquip, selectedEquipId, tool, totalSelectedCount]);
 
   // Upload PDF 公図 / Image Underlay
   const handleUploadUnderlay = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1153,10 +1205,24 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
       return;
     }
 
-    // Select mode on empty canvas => deselect, drag unlocked PDF underlay, OR pan map smoothly like Google Maps!
+    // Box Select OR Area Erase drag start!
+    if (tool === 'box_select' || tool === 'erase') {
+      const mode = tool === 'erase' ? 'erase' : 'select';
+      dragModeRef.current = { kind: 'marquee', mode, startWorld: wPt, additive: e.shiftKey };
+      setMarqueeBox({ mode, start: wPt, end: wPt, additive: e.shiftKey });
+      return;
+    }
+
+    // Select mode on empty canvas:
+    // - Shift + Drag => Blue Marquee Multi-Select box!
+    // - Normal Drag => Deselect & Pan canvas smoothly (or move unlocked PDF underlay)
     if (tool === 'select') {
-      setSelectedEquipId(null);
-      setSelectedPrimId(null);
+      if (e.shiftKey) {
+        dragModeRef.current = { kind: 'marquee', mode: 'select', startWorld: wPt, additive: true };
+        setMarqueeBox({ mode: 'select', start: wPt, end: wPt, additive: true });
+        return;
+      }
+      clearAllSelection();
       if (doc.underlay.kind === 'pdf_image' && !doc.underlay.locked) {
         dragModeRef.current = {
           kind: 'underlay',
@@ -1165,7 +1231,6 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
           origOffY: doc.underlay.offsetY
         };
       } else {
-        // Drag blank canvas to pan seamlessly (unlimited live map exploration!)
         dragModeRef.current = {
           kind: 'pan',
           startClientX: e.clientX,
@@ -1188,17 +1253,21 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
         x: drag.origPan.x + (e.clientX - drag.startClientX),
         y: drag.origPan.y + (e.clientY - drag.startClientY)
       });
+    } else if (drag.kind === 'marquee') {
+      setMarqueeBox(prev => (prev ? { ...prev, end: wPt } : null));
     } else if (drag.kind === 'equip') {
       dragMovedRef.current = true;
       const dx = wPt.x - drag.startWorld.x;
       const dy = wPt.y - drag.startWorld.y;
+      const origMap = new Map(drag.origPositions.map(o => [o.id, o]));
       setDoc(prev => ({
         ...prev,
-        equipment: prev.equipment.map(item =>
-          item.id === drag.id
-            ? { ...item, x: Number((drag.origX + dx).toFixed(2)), y: Number((drag.origY + dy).toFixed(2)) }
-            : item
-        )
+        equipment: prev.equipment.map(item => {
+          const orig = origMap.get(item.id);
+          return orig
+            ? { ...item, x: Number((orig.x + dx).toFixed(2)), y: Number((orig.y + dy).toFixed(2)) }
+            : item;
+        })
       }));
     } else if (drag.kind === 'vertex') {
       dragMovedRef.current = true;
@@ -1261,7 +1330,54 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
   };
 
   const handleCanvasMouseUp = () => {
-    if (dragModeRef.current && (dragModeRef.current.kind === 'equip' || dragModeRef.current.kind === 'vertex' || dragModeRef.current.kind === 'underlay')) {
+    const drag = dragModeRef.current;
+    if (drag && drag.kind === 'marquee' && marqueeBox) {
+      const box = {
+        minX: Math.min(marqueeBox.start.x, marqueeBox.end.x),
+        maxX: Math.max(marqueeBox.start.x, marqueeBox.end.x),
+        minY: Math.min(marqueeBox.start.y, marqueeBox.end.y),
+        maxY: Math.max(marqueeBox.start.y, marqueeBox.end.y)
+      };
+      const isNonTrivial = box.maxX - box.minX > 0.25 || box.maxY - box.minY > 0.25;
+      if (isNonTrivial) {
+        const hitEquipIds = doc.equipment.filter(eq => isEquipmentInBox(eq, box)).map(eq => eq.id);
+        const hitPrimIds = doc.primitives.filter(pr => isPrimitiveInBox(pr, box)).map(pr => pr.id);
+        const hitCount = hitEquipIds.length + hitPrimIds.length;
+
+        if (marqueeBox.mode === 'erase') {
+          if (hitCount > 0) {
+            const eSet = new Set(hitEquipIds);
+            const pSet = new Set(hitPrimIds);
+            commitDoc(
+              prev => ({
+                ...prev,
+                equipment: prev.equipment.filter(e => !eSet.has(e.id)),
+                primitives: prev.primitives.filter(p => !pSet.has(p.id))
+              }),
+              eSet.size > 0
+            );
+            setSelectedEquipIds(prev => prev.filter(id => !eSet.has(id)));
+            setSelectedPrimIds(prev => prev.filter(id => !pSet.has(id)));
+            flashToast(`範囲内の ${hitCount}件 をまとめて削除しました（戻す で復元可）`);
+          } else {
+            flashToast('指定範囲内に削除対象のオブジェクトがありませんでした');
+          }
+        } else {
+          if (marqueeBox.additive) {
+            setSelectedEquipIds(prev => Array.from(new Set([...prev, ...hitEquipIds])));
+            setSelectedPrimIds(prev => Array.from(new Set([...prev, ...hitPrimIds])));
+          } else {
+            setSelectedEquipIds(hitEquipIds);
+            setSelectedPrimIds(hitPrimIds);
+          }
+          if (hitCount > 0) {
+            flashToast(`${hitCount}件 を選択しました（「削除」ボタンまたは Deleteキーで一括削除できます）`);
+          }
+          if (tool === 'box_select') setTool('select');
+        }
+      }
+      setMarqueeBox(null);
+    } else if (drag && (drag.kind === 'equip' || drag.kind === 'vertex' || drag.kind === 'underlay')) {
       if (dragMovedRef.current && dragSnapshotRef.current) {
         const snap = dragSnapshotRef.current;
         setPast(p => [...p.slice(-29), snap]);
@@ -1565,8 +1681,10 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
   const renkeiPole = doc.equipment.find(e => e.category === 'pole_renkei');
 
   // Tool Palette Definitions
-  const toolItems: { id: CadToolMode; label: string; hint: string; icon: React.ComponentType<any>; accent?: boolean }[] = [
-    { id: 'select', label: isEn ? 'Select' : '選択・移動', hint: 'オブジェクト選択・ドラッグ移動 (Esc)', icon: MousePointer2 },
+  const toolItems: { id: CadToolMode; label: string; hint: string; icon: React.ComponentType<any>; accent?: boolean; danger?: boolean }[] = [
+    { id: 'select', label: isEn ? 'Select' : '選択・移動', hint: 'クリック選択 / Shift+クリックで複数選択 / Shift+ドラッグで範囲選択 (Esc)', icon: MousePointer2 },
+    { id: 'box_select', label: isEn ? 'Box Sel' : '範囲選択', hint: 'ドラッグで囲んだ複数の機器・線・文字・寸法をまとめて選択', icon: BoxSelect },
+    { id: 'erase', label: isEn ? 'Erase' : '削除/範囲', hint: 'クリックで即削除 / ドラッグで囲んだ範囲内のオブジェクトをまとめて削除', icon: Eraser, danger: true },
     { id: 'pan', label: isEn ? 'Pan' : '画面移動', hint: 'キャンバス移動（中ボタン/Alt+ドラッグも可）', icon: Hand },
     { id: 'calibrate', label: isEn ? '2-Pt Scale' : '2点縮尺', hint: '公図PDF上の2点をクリック→実距離(m)入力で縮尺合わせ', icon: Scaling, accent: true },
     { id: 'site_poly', label: isEn ? 'Site Poly' : '敷地境界', hint: '敷地の頂点をクリック、ダブルクリック/Enterで閉じる', icon: Pentagon, accent: true },
@@ -1583,6 +1701,10 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
   // Tool instruction banner text
   const activeHintText = useMemo(() => {
     switch (tool) {
+      case 'box_select':
+        return '【範囲選択】ドラッグして青い枠で囲むと、中の機器・線・文字・引出線・寸法をまとめて選択できます';
+      case 'erase':
+        return '【削除 / 範囲削除モード】対象をクリックで即削除、またはドラッグで赤い枠を囲んで範囲内を一括削除（戻す で復元可）';
       case 'calibrate':
         return draftPoints.length === 0
           ? '【2点縮尺合わせ】PDF公図上の基準線の「1点目」をクリックしてください'
@@ -1608,7 +1730,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
       case 'pan':
         return '【画面移動】ドラッグして図面を移動、ホイールで拡大縮小';
       default:
-        return '【選択モード】機器をドラッグ移動 / 頂点ドラッグで敷地変形 / 右クリックでクイック作図・機器追加';
+        return '【選択モード】クリックで選択 / Shift+クリックで複数選択 / Shift+ドラッグで範囲選択 / Deleteで削除';
     }
   }, [draftPoints.length, tool]);
 
@@ -1744,16 +1866,16 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => deleteSelection()}
-            disabled={!selectedEquipId && !selectedPrimId}
-            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
-              selectedEquipId || selectedPrimId
-                ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300 cursor-pointer'
+            disabled={totalSelectedCount === 0}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
+              totalSelectedCount > 0
+                ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700 cursor-pointer shadow-xs'
                 : 'bg-white text-slate-300 border-slate-200 cursor-not-allowed'
             }`}
-            title="選択中の機器・線・文字・寸法を削除 (Delete)"
+            title="選択中の機器・線・文字・引出線・寸法を削除 (Delete)"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">削除</span>
+            <span>削除{totalSelectedCount > 0 ? ` (${totalSelectedCount})` : ''}</span>
           </button>
 
           <div className="hidden md:flex items-center border border-slate-200 rounded-lg overflow-hidden bg-white text-[11px] font-mono">
@@ -1861,7 +1983,11 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                 title={`${item.label} — ${item.hint}`}
                 className={`w-full py-1.5 px-1 rounded-lg flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer ${
                   active
-                    ? 'bg-[#002B49] text-white shadow-xs'
+                    ? item.danger
+                      ? 'bg-rose-600 text-white shadow-xs'
+                      : 'bg-[#002B49] text-white shadow-xs'
+                    : item.danger
+                    ? 'bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200'
                     : item.accent
                     ? 'bg-amber-50/70 text-amber-900 hover:bg-amber-100 border border-amber-200/70'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -2072,6 +2198,63 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
             </div>
           )}
 
+          {/* FLOATING SELECTION ACTION BAR (Always visible whenever 1+ objects are selected!) */}
+          {totalSelectedCount > 0 && !printMode && (
+            <div className="absolute top-9 left-3 z-25 bg-slate-900/95 text-white rounded-xl px-3 py-1.5 shadow-xl border border-blue-400/50 flex items-center gap-2 text-xs">
+              <span className="font-bold text-amber-300">
+                {totalSelectedCount === 1
+                  ? selectedEquip
+                    ? `選択中: ${selectedEquip.label}`
+                    : selectedPrim
+                    ? `選択中: ${
+                        selectedPrim.type === 'line'
+                          ? '線分'
+                          : selectedPrim.type === 'rect'
+                          ? '矩形'
+                          : selectedPrim.type === 'circle'
+                          ? '円'
+                          : selectedPrim.type === 'arc'
+                          ? '円弧'
+                          : selectedPrim.type === 'hatch'
+                          ? 'ハッチ'
+                          : selectedPrim.type === 'leader'
+                          ? '引出線'
+                          : selectedPrim.type === 'text'
+                          ? '文字'
+                          : '寸法'
+                      }`
+                    : '選択中: 1件'
+                  : `複数選択中: ${totalSelectedCount}件`}
+              </span>
+              {selectedEquip && (
+                <button
+                  type="button"
+                  onClick={() => rotateSelectedEquip(selectedEquip.id, 90)}
+                  className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCw className="w-3 h-3" />
+                  <span>90°</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => deleteSelection()}
+                className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer shadow"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>削除 (Delete)</span>
+              </button>
+              <button
+                type="button"
+                onClick={clearAllSelection}
+                className="p-1 text-slate-300 hover:text-white cursor-pointer"
+                title="選択解除 (Esc)"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* FLOATING COMPACT MAP REGION ACTION BAR (When Captured Map Region is active) */}
           {hasCapturedMap && !printMode && (
             <div className="absolute top-9 right-3 z-20 flex flex-wrap items-center gap-1.5 bg-white/95 backdrop-blur-xs border border-slate-200 rounded-xl px-2 py-1 shadow-md text-[11px]">
@@ -2229,25 +2412,37 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                 .map(prim => {
                   if (prim.type !== 'hatch') return null;
                   const ptsStr = prim.points.map(pt => `${pt.x * WORLD_PX_PER_M},${pt.y * WORLD_PX_PER_M}`).join(' ');
-                  const isSel = selectedPrimId === prim.id;
+                  const isSel = selectedPrimIds.includes(prim.id);
                   return (
                     <g
                       key={prim.id}
                       onMouseDown={e => {
+                        if (printMode || e.button !== 0) return;
+                        if (tool === 'erase') {
+                          e.stopPropagation();
+                          deleteSelection(null, prim.id);
+                          return;
+                        }
                         if (tool === 'select') {
                           e.stopPropagation();
-                          setSelectedPrimId(prim.id);
-                          setSelectedEquipId(null);
+                          if (e.shiftKey) {
+                            setSelectedPrimIds(prev =>
+                              prev.includes(prim.id) ? prev.filter(id => id !== prim.id) : [...prev, prim.id]
+                            );
+                          } else {
+                            setSelectedPrimIds([prim.id]);
+                            setSelectedEquipIds([]);
+                          }
                         }
                       }}
                       onContextMenu={e => handleContextMenu(e, undefined, prim.id)}
-                      className="cursor-pointer"
+                      className={tool === 'erase' ? 'cursor-crosshair' : 'cursor-pointer'}
                     >
                       <polygon
                         points={ptsStr}
                         fill={`url(#hatch-${prim.pattern})`}
                         stroke={isSel ? '#2563eb' : '#475569'}
-                        strokeWidth={(isSel ? 2.5 : 1.2) / zoom}
+                        strokeWidth={(isSel ? 3 : 1.2) / zoom}
                       />
                     </g>
                   );
@@ -2385,7 +2580,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
 
               {/* LAYER 5: Equipment (BESS + 3m Fire Halos, PCS, Cubicle/TR, 構内1号柱, 希望連系柱) */}
               {doc.equipment.map(eq => {
-                const isSelected = selectedEquipId === eq.id;
+                const isSelected = selectedEquipIds.includes(eq.id);
                 const isViolating = evaluation.violatingIds.has(eq.id);
                 const cx = eq.x * WORLD_PX_PER_M;
                 const cy = eq.y * WORLD_PX_PER_M;
@@ -2394,19 +2589,37 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                 const firePadPx = doc.aiSpec.boundaryClearanceM * WORLD_PX_PER_M;
 
                 const onEquipDown = (e: React.MouseEvent) => {
-                  if (tool !== 'select' || printMode || e.button !== 0) return;
+                  if (printMode || e.button !== 0) return;
+                  if (tool === 'erase') {
+                    e.stopPropagation();
+                    deleteSelection(eq.id, null);
+                    return;
+                  }
+                  if (tool !== 'select') return;
                   e.stopPropagation();
-                  setSelectedEquipId(eq.id);
-                  setSelectedPrimId(null);
+
+                  if (e.shiftKey) {
+                    setSelectedEquipIds(prev =>
+                      prev.includes(eq.id) ? prev.filter(id => id !== eq.id) : [...prev, eq.id]
+                    );
+                    return;
+                  }
+
+                  // If clicking an already-multi-selected item, drag the entire selected equipment group together!
+                  const activeGroupIds = selectedEquipIds.includes(eq.id) ? selectedEquipIds : [eq.id];
+                  if (!selectedEquipIds.includes(eq.id)) {
+                    setSelectedEquipIds([eq.id]);
+                    setSelectedPrimIds([]);
+                  }
                   const wPt = clientToWorld(e.clientX, e.clientY, true);
                   dragSnapshotRef.current = doc;
                   dragMovedRef.current = false;
                   dragModeRef.current = {
                     kind: 'equip',
-                    id: eq.id,
                     startWorld: wPt,
-                    origX: eq.x,
-                    origY: eq.y
+                    origPositions: doc.equipment
+                      .filter(item => activeGroupIds.includes(item.id))
+                      .map(item => ({ id: item.id, x: item.x, y: item.y }))
                   };
                 };
 
@@ -2544,84 +2757,130 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                 );
               })}
 
-              {/* LAYER 6: CAD Primitives (Line, Rect, Circle, Arc, Leader, Text, Dimension) */}
+              {/* LAYER 6: CAD Primitives (Line, Rect, Circle, Arc, Leader, Text, Dimension) — with wide 18px transparent click hit-areas! */}
               {doc.primitives
                 .filter(p => p.type !== 'hatch')
                 .map(prim => {
-                  const isSel = selectedPrimId === prim.id;
+                  const isSel = selectedPrimIds.includes(prim.id);
+                  const hitW = Math.max(14, 18) / zoom;
                   const onPrimDown = (e: React.MouseEvent) => {
+                    if (printMode || e.button !== 0) return;
+                    if (tool === 'erase') {
+                      e.stopPropagation();
+                      deleteSelection(null, prim.id);
+                      return;
+                    }
                     if (tool === 'select') {
                       e.stopPropagation();
-                      setSelectedPrimId(prim.id);
-                      setSelectedEquipId(null);
+                      if (e.shiftKey) {
+                        setSelectedPrimIds(prev =>
+                          prev.includes(prim.id) ? prev.filter(id => id !== prim.id) : [...prev, prim.id]
+                        );
+                      } else {
+                        setSelectedPrimIds([prim.id]);
+                        setSelectedEquipIds([]);
+                      }
                     }
                   };
 
                   if (prim.type === 'line') {
+                    const x1 = prim.x1 * WORLD_PX_PER_M;
+                    const y1 = prim.y1 * WORLD_PX_PER_M;
+                    const x2 = prim.x2 * WORLD_PX_PER_M;
+                    const y2 = prim.y2 * WORLD_PX_PER_M;
                     return (
-                      <line
+                      <g
                         key={prim.id}
-                        x1={prim.x1 * WORLD_PX_PER_M}
-                        y1={prim.y1 * WORLD_PX_PER_M}
-                        x2={prim.x2 * WORLD_PX_PER_M}
-                        y2={prim.y2 * WORLD_PX_PER_M}
-                        stroke={isSel ? '#2563eb' : prim.color}
-                        strokeWidth={(isSel ? 3.2 : prim.width || 2) / zoom}
-                        strokeDasharray={prim.dashed ? '6 4' : undefined}
-                        className="cursor-pointer"
+                        className={tool === 'erase' ? 'cursor-crosshair' : 'cursor-pointer'}
                         onMouseDown={onPrimDown}
                         onContextMenu={e => handleContextMenu(e, undefined, prim.id)}
-                      />
+                      >
+                        <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="transparent" strokeWidth={hitW} />
+                        <line
+                          x1={x1}
+                          y1={y1}
+                          x2={x2}
+                          y2={y2}
+                          stroke={isSel ? '#2563eb' : prim.color}
+                          strokeWidth={(isSel ? Math.max(3.2, (prim.width || 2) + 1.2) : prim.width || 2) / zoom}
+                          strokeDasharray={prim.dashed ? '6 4' : undefined}
+                        />
+                        {isSel && (
+                          <>
+                            <circle cx={x1} cy={y1} r={4 / zoom} fill="#ffffff" stroke="#2563eb" strokeWidth={1.8 / zoom} />
+                            <circle cx={x2} cy={y2} r={4 / zoom} fill="#ffffff" stroke="#2563eb" strokeWidth={1.8 / zoom} />
+                          </>
+                        )}
+                      </g>
                     );
                   }
                   if (prim.type === 'rect') {
+                    const rx = prim.x * WORLD_PX_PER_M;
+                    const ry = prim.y * WORLD_PX_PER_M;
+                    const rw = prim.w * WORLD_PX_PER_M;
+                    const rh = prim.h * WORLD_PX_PER_M;
                     return (
-                      <rect
+                      <g
                         key={prim.id}
-                        x={prim.x * WORLD_PX_PER_M}
-                        y={prim.y * WORLD_PX_PER_M}
-                        width={prim.w * WORLD_PX_PER_M}
-                        height={prim.h * WORLD_PX_PER_M}
-                        fill="rgba(255,255,255,0.06)"
-                        stroke={isSel ? '#2563eb' : prim.color}
-                        strokeWidth={(isSel ? Math.max(3, (prim.width || 1.8) + 1) : prim.width || 1.8) / zoom}
-                        strokeDasharray={prim.dashed ? '6 4' : undefined}
-                        className="cursor-pointer"
+                        className={tool === 'erase' ? 'cursor-crosshair' : 'cursor-pointer'}
                         onMouseDown={onPrimDown}
                         onContextMenu={e => handleContextMenu(e, undefined, prim.id)}
-                      />
+                      >
+                        <rect x={rx} y={ry} width={rw} height={rh} fill="none" stroke="transparent" strokeWidth={hitW} />
+                        <rect
+                          x={rx}
+                          y={ry}
+                          width={rw}
+                          height={rh}
+                          fill={isSel ? 'rgba(37,99,235,0.08)' : 'rgba(255,255,255,0.06)'}
+                          stroke={isSel ? '#2563eb' : prim.color}
+                          strokeWidth={(isSel ? Math.max(3, (prim.width || 1.8) + 1.2) : prim.width || 1.8) / zoom}
+                          strokeDasharray={prim.dashed ? '6 4' : undefined}
+                        />
+                      </g>
                     );
                   }
                   if (prim.type === 'circle') {
+                    const cx = prim.cx * WORLD_PX_PER_M;
+                    const cy = prim.cy * WORLD_PX_PER_M;
+                    const cr = prim.r * WORLD_PX_PER_M;
                     return (
-                      <circle
+                      <g
                         key={prim.id}
-                        cx={prim.cx * WORLD_PX_PER_M}
-                        cy={prim.cy * WORLD_PX_PER_M}
-                        r={prim.r * WORLD_PX_PER_M}
-                        fill="none"
-                        stroke={isSel ? '#2563eb' : prim.color}
-                        strokeWidth={(isSel ? Math.max(3, (prim.width || 1.8) + 1) : prim.width || 1.8) / zoom}
-                        strokeDasharray={prim.dashed ? '6 4' : undefined}
-                        className="cursor-pointer"
+                        className={tool === 'erase' ? 'cursor-crosshair' : 'cursor-pointer'}
                         onMouseDown={onPrimDown}
                         onContextMenu={e => handleContextMenu(e, undefined, prim.id)}
-                      />
+                      >
+                        <circle cx={cx} cy={cy} r={cr} fill="none" stroke="transparent" strokeWidth={hitW} />
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={cr}
+                          fill={isSel ? 'rgba(37,99,235,0.06)' : 'none'}
+                          stroke={isSel ? '#2563eb' : prim.color}
+                          strokeWidth={(isSel ? Math.max(3, (prim.width || 1.8) + 1.2) : prim.width || 1.8) / zoom}
+                          strokeDasharray={prim.dashed ? '6 4' : undefined}
+                        />
+                      </g>
                     );
                   }
                   if (prim.type === 'arc') {
                     const d = build3PointArcSvgPath(prim.p1, prim.p2, prim.p3, worldToSvg);
                     return (
-                      <path
+                      <g
                         key={prim.id}
-                        d={d}
-                        fill="none"
-                        stroke={isSel ? '#2563eb' : prim.color}
-                        strokeWidth={(isSel ? Math.max(3, (prim.width || 2) + 1) : prim.width || 2) / zoom}
-                        className="cursor-pointer"
+                        className={tool === 'erase' ? 'cursor-crosshair' : 'cursor-pointer'}
                         onMouseDown={onPrimDown}
                         onContextMenu={e => handleContextMenu(e, undefined, prim.id)}
-                      />
+                      >
+                        <path d={d} fill="none" stroke="transparent" strokeWidth={hitW} />
+                        <path
+                          d={d}
+                          fill="none"
+                          stroke={isSel ? '#2563eb' : prim.color}
+                          strokeWidth={(isSel ? Math.max(3, (prim.width || 2) + 1.2) : prim.width || 2) / zoom}
+                        />
+                      </g>
                     );
                   }
                   if (prim.type === 'leader') {
@@ -2631,21 +2890,37 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                     const fSize = (prim.fontSizeM || 0.75) * WORLD_PX_PER_M * 0.72;
                     const shelfX = ePt.x + dir * Math.max(85, prim.text.length * fSize * 0.92);
                     const lw = prim.width || 1.6;
+                    const txtX = dir > 0 ? ePt.x + 4 : shelfX + 4;
+                    const txtBoxW = Math.max(80, Math.abs(shelfX - ePt.x));
                     return (
                       <g
                         key={prim.id}
-                        className="cursor-pointer"
+                        className={tool === 'erase' ? 'cursor-crosshair' : 'cursor-pointer'}
                         onMouseDown={onPrimDown}
                         onDoubleClick={() => setTextModal({ mode: 'edit_prim', primId: prim.id, value: prim.text })}
                         onContextMenu={e => handleContextMenu(e, undefined, prim.id)}
                       >
+                        {/* Wide transparent click hit targets */}
+                        <line x1={ePt.x} y1={ePt.y} x2={t.x} y2={t.y} stroke="transparent" strokeWidth={hitW} />
+                        <line x1={ePt.x} y1={ePt.y} x2={shelfX} y2={ePt.y} stroke="transparent" strokeWidth={hitW} />
+                        <rect
+                          x={Math.min(ePt.x, shelfX)}
+                          y={ePt.y - fSize - 8}
+                          width={txtBoxW}
+                          height={fSize + 12}
+                          fill={isSel ? 'rgba(37,99,235,0.12)' : 'transparent'}
+                          stroke={isSel ? '#2563eb' : 'none'}
+                          strokeWidth={1 / zoom}
+                          strokeDasharray={`${3 / zoom} ${2 / zoom}`}
+                          rx={3 / zoom}
+                        />
                         <line
                           x1={ePt.x}
                           y1={ePt.y}
                           x2={t.x}
                           y2={t.y}
                           stroke={isSel ? '#2563eb' : prim.color}
-                          strokeWidth={(isSel ? lw + 1 : lw) / zoom}
+                          strokeWidth={(isSel ? lw + 1.2 : lw) / zoom}
                           markerEnd="url(#cad-arrow)"
                         />
                         <line
@@ -2654,10 +2929,10 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                           x2={shelfX}
                           y2={ePt.y}
                           stroke={isSel ? '#2563eb' : prim.color}
-                          strokeWidth={(isSel ? lw + 1 : lw) / zoom}
+                          strokeWidth={(isSel ? lw + 1.2 : lw) / zoom}
                         />
                         <text
-                          x={dir > 0 ? ePt.x + 4 : shelfX + 4}
+                          x={txtX}
                           y={ePt.y - 4}
                           fontSize={fSize}
                           fontWeight="700"
@@ -2670,21 +2945,37 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                   }
                   if (prim.type === 'text') {
                     const p = worldToSvg({ x: prim.x, y: prim.y });
+                    const fSize = prim.fontSizeM * WORLD_PX_PER_M * 0.72;
+                    const boxW = Math.max(48, prim.text.length * fSize * 0.85);
                     return (
-                      <text
+                      <g
                         key={prim.id}
-                        x={p.x}
-                        y={p.y}
-                        fontSize={prim.fontSizeM * WORLD_PX_PER_M * 0.72}
-                        fontWeight="700"
-                        fill={isSel ? '#2563eb' : prim.color}
-                        className="cursor-pointer"
+                        className={tool === 'erase' ? 'cursor-crosshair' : 'cursor-pointer'}
                         onMouseDown={onPrimDown}
                         onDoubleClick={() => setTextModal({ mode: 'edit_prim', primId: prim.id, value: prim.text })}
                         onContextMenu={e => handleContextMenu(e, undefined, prim.id)}
                       >
-                        {prim.text}
-                      </text>
+                        <rect
+                          x={p.x - 4}
+                          y={p.y - fSize - 2}
+                          width={boxW + 8}
+                          height={fSize + 10}
+                          fill={isSel ? 'rgba(37,99,235,0.14)' : 'transparent'}
+                          stroke={isSel ? '#2563eb' : 'none'}
+                          strokeWidth={1.2 / zoom}
+                          strokeDasharray={`${3 / zoom} ${2 / zoom}`}
+                          rx={3 / zoom}
+                        />
+                        <text
+                          x={p.x}
+                          y={p.y}
+                          fontSize={fSize}
+                          fontWeight="700"
+                          fill={isSel ? '#2563eb' : prim.color}
+                        >
+                          {prim.text}
+                        </text>
+                      </g>
                     );
                   }
                   if (prim.type === 'dimension') {
@@ -2701,17 +2992,18 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                     return (
                       <g
                         key={prim.id}
-                        className="cursor-pointer"
+                        className={tool === 'erase' ? 'cursor-crosshair' : 'cursor-pointer'}
                         onMouseDown={onPrimDown}
                         onContextMenu={e => handleContextMenu(e, undefined, prim.id)}
                       >
+                        <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="transparent" strokeWidth={hitW} />
                         <line
                           x1={a.x}
                           y1={a.y}
                           x2={b.x}
                           y2={b.y}
                           stroke={col}
-                          strokeWidth={(isSel ? dw + 1 : dw) / zoom}
+                          strokeWidth={(isSel ? dw + 1.2 : dw) / zoom}
                         />
                         <circle cx={a.x} cy={a.y} r={(dw + 1.5) / zoom} fill={col} />
                         <circle cx={b.x} cy={b.y} r={(dw + 1.5) / zoom} fill={col} />
@@ -2721,9 +3013,9 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                           width={boxW}
                           height={boxH}
                           rx={3 / zoom}
-                          fill="rgba(255,255,255,0.95)"
+                          fill={isSel ? '#dbeafe' : 'rgba(255,255,255,0.95)'}
                           stroke={col}
-                          strokeWidth={1 / zoom}
+                          strokeWidth={(isSel ? 1.8 : 1) / zoom}
                         />
                         <text
                           x={mx}
@@ -2982,6 +3274,40 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                 </g>
               )}
 
+              {/* LAYER 7C: MARQUEE MULTI-SELECT (Blue) & AREA ERASE (Red) DRAG BOX */}
+              {marqueeBox && (() => {
+                const bx = Math.min(marqueeBox.start.x, marqueeBox.end.x);
+                const by = Math.min(marqueeBox.start.y, marqueeBox.end.y);
+                const bw = Math.abs(marqueeBox.end.x - marqueeBox.start.x);
+                const bh = Math.abs(marqueeBox.end.y - marqueeBox.start.y);
+                const wBox = { minX: bx, maxX: bx + bw, minY: by, maxY: by + bh };
+                const hitCount =
+                  doc.equipment.filter(eq => isEquipmentInBox(eq, wBox)).length +
+                  doc.primitives.filter(pr => isPrimitiveInBox(pr, wBox)).length;
+                const isErase = marqueeBox.mode === 'erase';
+                const col = isErase ? '#dc2626' : '#2563eb';
+                return (
+                  <g data-print-frame-ui="true" pointerEvents="none">
+                    <rect
+                      x={bx * WORLD_PX_PER_M}
+                      y={by * WORLD_PX_PER_M}
+                      width={bw * WORLD_PX_PER_M}
+                      height={bh * WORLD_PX_PER_M}
+                      fill={isErase ? 'rgba(220,38,38,0.14)' : 'rgba(37,99,235,0.12)'}
+                      stroke={col}
+                      strokeWidth={2 / zoom}
+                      strokeDasharray={`${6 / zoom} ${3 / zoom}`}
+                    />
+                    <g transform={`translate(${bx * WORLD_PX_PER_M}, ${by * WORLD_PX_PER_M - 18 / zoom})`}>
+                      <rect x={0} y={0} width={118 / zoom} height={16 / zoom} rx={3 / zoom} fill={col} />
+                      <text x={6 / zoom} y={11 / zoom} fontSize={9.5 / zoom} fontWeight="800" fill="#ffffff">
+                        {isErase ? `範囲削除: ${hitCount}件` : `範囲選択: ${hitCount}件`}
+                      </text>
+                    </g>
+                  </g>
+                );
+              })()}
+
               {/* LAYER 8: AUTOCAD-STYLE PLOT WINDOW (PRINT FRAME SELECTION OVERLAY) */}
               {printMode && (() => {
                 const f = printMode.frame;
@@ -3087,8 +3413,78 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
         {/* RIGHT COMPACT INSPECTOR PANEL (296px, Collapsible) */}
         {isInspectorOpen && (
           <aside className="w-[296px] bg-white border-l border-slate-200 flex flex-col overflow-y-auto shrink-0 z-10 text-xs">
-            {/* CASE A: Selected Equipment Properties */}
-            {selectedEquip ? (
+            {/* CASE M: Multiple Objects Selected (Shift+Click or Box Select!) */}
+            {totalSelectedCount >= 2 ? (
+              <div className="p-3.5 space-y-3.5">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <div>
+                    <span className="text-[10px] font-mono uppercase font-bold text-blue-700">MULTI SELECTION</span>
+                    <h3 className="text-sm font-bold text-[#002B49]">{totalSelectedCount}件 選択中</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={clearAllSelection}
+                    className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 text-xs space-y-1">
+                  <div className="flex justify-between font-semibold text-slate-700">
+                    <span>選択中の機器:</span>
+                    <strong className="font-mono text-[#002B49]">{selectedEquipIds.length}件</strong>
+                  </div>
+                  <div className="flex justify-between font-semibold text-slate-700">
+                    <span>選択中の作図（線・文字・寸法等）:</span>
+                    <strong className="font-mono text-[#002B49]">{selectedPrimIds.length}件</strong>
+                  </div>
+                </div>
+
+                {/* Batch Color & Line Width for Selected Primitives */}
+                {selectedPrimIds.length > 0 && (
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div className="text-[10.5px] font-bold text-slate-700">選択中の作図を一括カラー変更</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {CAD_COLOR_SWATCHES.map(col => (
+                        <button
+                          key={col}
+                          type="button"
+                          onClick={() => {
+                            const pSet = new Set(selectedPrimIds);
+                            commitDoc(prev => ({
+                              ...prev,
+                              primitives: prev.primitives.map(p =>
+                                pSet.has(p.id) && p.type !== 'hatch' ? { ...p, color: col } : p
+                              )
+                            }));
+                          }}
+                          style={{ backgroundColor: col }}
+                          className="w-5 h-5 rounded-full cursor-pointer border-2 border-slate-300 hover:scale-110"
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => deleteSelection()}
+                  className="w-full py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>選択中の {totalSelectedCount}件 をまとめて削除</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={clearAllSelection}
+                  className="w-full py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                >
+                  選択を解除 (Esc)
+                </button>
+              </div>
+            ) : selectedEquip ? (
               <div className="p-3.5 space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                   <div>
@@ -4014,6 +4410,71 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                     ))}
                   </div>
                 </div>
+
+                {/* 4B. Drawn Objects List (画面上の作図オブジェクト一覧 — 1クリックで選択・個別削除・全削除) */}
+                {doc.primitives.length > 0 && (
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10.5px] font-bold text-[#002B49]">
+                        作図オブジェクト ({doc.primitives.length}件)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleClearAllPrimitives}
+                        className="text-[10px] font-bold text-rose-600 hover:text-rose-800 underline cursor-pointer"
+                      >
+                        作図を全削除
+                      </button>
+                    </div>
+                    <div className="max-h-32 overflow-y-auto divide-y divide-slate-200/70 bg-white rounded-lg border border-slate-200">
+                      {doc.primitives.map((p, idx) => {
+                        const labelMap: Record<CadPrimitive['type'], string> = {
+                          line: '線分',
+                          rect: '矩形',
+                          circle: '円',
+                          arc: '円弧',
+                          hatch: 'ハッチ',
+                          leader: '引出線',
+                          text: '文字',
+                          dimension: '寸法'
+                        };
+                        const detail =
+                          p.type === 'text' || p.type === 'leader'
+                            ? p.text
+                            : p.type === 'dimension'
+                            ? `${Math.hypot(p.p2.x - p.p1.x, p.p2.y - p.p1.y).toFixed(2)}m`
+                            : `#${idx + 1}`;
+                        return (
+                          <div
+                            key={p.id}
+                            className="px-2 py-1 flex items-center justify-between gap-1 text-[11px] hover:bg-blue-50"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTool('select');
+                                setSelectedPrimIds([p.id]);
+                                setSelectedEquipIds([]);
+                              }}
+                              className="text-left truncate flex-1 font-medium text-slate-700 cursor-pointer"
+                            >
+                              <span className="font-bold text-[#002B49] mr-1">[{labelMap[p.type]}]</span>
+                              <span>{detail}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteSelection(null, p.id)}
+                              className="p-0.5 text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                              title="削除"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* 5. Live Fire Code & Pole Check Card */}
                 <div

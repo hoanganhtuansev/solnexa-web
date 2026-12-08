@@ -1,4 +1,4 @@
-import { AiLayoutSpec, CadEquipmentItem, MapGeoBounds, Point2D, SatelliteMapLayer } from '../types/cadTypes';
+import { AiLayoutSpec, CadEquipmentItem, CadPrimitive, MapGeoBounds, Point2D, SatelliteMapLayer } from '../types/cadTypes';
 
 /** Polygon signed area -> positive m² */
 export function polygonAreaM2(pts: Point2D[]): number {
@@ -901,4 +901,97 @@ export async function captureMapRegionToHighResImage(params: {
     worldHeightM,
     captureZoom: z
   };
+}
+
+export interface WorldBox {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+function boxesOverlap(a: WorldBox, b: WorldBox): boolean {
+  return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
+}
+
+function segmentIntersectsBox(p1: Point2D, p2: Point2D, box: WorldBox): boolean {
+  const segBox: WorldBox = {
+    minX: Math.min(p1.x, p2.x),
+    maxX: Math.max(p1.x, p2.x),
+    minY: Math.min(p1.y, p2.y),
+    maxY: Math.max(p1.y, p2.y)
+  };
+  if (!boxesOverlap(segBox, box)) return false;
+  // Sample 10 points along segment to ensure accurate diagonal crossing test
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    const x = p1.x + (p2.x - p1.x) * t;
+    const y = p1.y + (p2.y - p1.y) * t;
+    if (x >= box.minX && x <= box.maxX && y >= box.minY && y <= box.maxY) return true;
+  }
+  return false;
+}
+
+/** Crossing test: returns true if an equipment item touches or lies inside selection/erase box */
+export function isEquipmentInBox(eq: CadEquipmentItem, box: WorldBox): boolean {
+  if (eq.category === 'pole_konai' || eq.category === 'pole_renkei') {
+    return boxesOverlap({ minX: eq.x - 0.8, maxX: eq.x + 0.8, minY: eq.y - 0.8, maxY: eq.y + 0.8 }, box);
+  }
+  const c = getEquipmentCorners(eq);
+  const xs = c.map(p => p.x);
+  const ys = c.map(p => p.y);
+  return boxesOverlap(
+    { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) },
+    box
+  );
+}
+
+/** Crossing test: returns true if any CAD primitive (Line, Rect, Circle, Arc, Hatch, Leader, Text, Dim) touches or lies inside box */
+export function isPrimitiveInBox(prim: CadPrimitive, box: WorldBox): boolean {
+  if (prim.type === 'line') {
+    return segmentIntersectsBox({ x: prim.x1, y: prim.y1 }, { x: prim.x2, y: prim.y2 }, box);
+  }
+  if (prim.type === 'rect') {
+    return boxesOverlap({ minX: prim.x, maxX: prim.x + prim.w, minY: prim.y, maxY: prim.y + prim.h }, box);
+  }
+  if (prim.type === 'circle') {
+    return boxesOverlap(
+      { minX: prim.cx - prim.r, maxX: prim.cx + prim.r, minY: prim.cy - prim.r, maxY: prim.cy + prim.r },
+      box
+    );
+  }
+  if (prim.type === 'arc') {
+    return (
+      segmentIntersectsBox(prim.p1, prim.p2, box) ||
+      segmentIntersectsBox(prim.p2, prim.p3, box)
+    );
+  }
+  if (prim.type === 'hatch') {
+    if (prim.points.length === 0) return false;
+    const xs = prim.points.map(p => p.x);
+    const ys = prim.points.map(p => p.y);
+    return boxesOverlap(
+      { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) },
+      box
+    );
+  }
+  if (prim.type === 'leader') {
+    const dir = prim.elbow.x >= prim.target.x ? 1 : -1;
+    const shelfEnd: Point2D = {
+      x: prim.elbow.x + dir * Math.max(4.2, prim.text.length * (prim.fontSizeM || 0.75) * 0.75),
+      y: prim.elbow.y
+    };
+    return segmentIntersectsBox(prim.target, prim.elbow, box) || segmentIntersectsBox(prim.elbow, shelfEnd, box);
+  }
+  if (prim.type === 'text') {
+    const wEst = Math.max(2.0, prim.text.length * prim.fontSizeM * 0.72);
+    return boxesOverlap(
+      { minX: prim.x, maxX: prim.x + wEst, minY: prim.y - prim.fontSizeM, maxY: prim.y + 0.3 },
+      box
+    );
+  }
+  if (prim.type === 'dimension') {
+    return segmentIntersectsBox(prim.p1, prim.p2, box);
+  }
+  return false;
 }

@@ -1,5 +1,7 @@
 export type CadToolMode =
   | 'select'
+  | 'box_select'    // Drag rectangle to select multiple objects (範囲選択)
+  | 'erase'         // 1-click delete OR drag rectangle to erase area (削除・範囲削除)
   | 'pan'
   | 'calibrate'     // 2-point PDF scale calibration (2点縮尺合わせ)
   | 'site_poly'     // Site boundary polygon (敷地境界ポリゴン)
