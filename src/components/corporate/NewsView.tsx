@@ -116,21 +116,15 @@ export const NewsView: React.FC<NewsViewProps> = ({ onOpenContact, isAdmin: prop
 
   const [articlesList, setArticlesList] = useState(newsList);
 
-  // Fetch single source of truth from backend
+  // Load locally cached news if any (zero broken /api calls on static host)
   useEffect(() => {
-    fetch('/api/news')
-      .then(res => {
-        if (res.ok) return res.json();
-        throw new Error('Failed to load news');
-      })
-      .then(data => {
-        if (Array.isArray(data) && data.length > 0) {
-          setArticlesList(data);
-        }
-      })
-      .catch(err => {
-        console.warn('Could not fetch news from backend, using defaults:', err);
-      });
+    try {
+      const saved = localStorage.getItem('solnexa_custom_news');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) setArticlesList(parsed);
+      }
+    } catch {}
   }, []);
 
   const showToast = (msg: string) => {

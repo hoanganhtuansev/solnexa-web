@@ -1,3 +1,5 @@
+import { HaichiCadDocument } from './cadTypes';
+
 export type EpcoAreaId =
   | 'hokkaido'
   | 'tohoku'
@@ -197,6 +199,7 @@ export interface BessProjectState {
   gateWidthM: number;
   showFence: boolean;
   items: PlacedItem[];
+  cadDoc?: HaichiCadDocument;
 
   // Tansen / SLD (Tab 2)
   incomingType: 'PAS_GR' | 'UGS' | 'GIS_VCB';

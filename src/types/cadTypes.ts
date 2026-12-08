@@ -1,0 +1,93 @@
+export type CadToolMode =
+  | 'select'
+  | 'pan'
+  | 'calibrate'     // 2-point PDF scale calibration (2点縮尺合わせ)
+  | 'site_poly'     // Site boundary polygon (敷地境界ポリゴン)
+  | 'line'          // Line segment (線分)
+  | 'rect'          // Rectangle (矩形)
+  | 'circle'        // Circle (円)
+  | 'arc'           // 3-point Arc (円弧)
+  | 'hatch'         // Hatch polygon (ハッチング)
+  | 'leader'        // Leader callout + text (引出線・注記)
+  | 'text'          // Free text (文字)
+  | 'dimension';    // 2-point dimension/ruler (寸法線)
+
+export type EquipmentCategory =
+  | 'bess'          // BESS Container (蓄電池コンテナ)
+  | 'pcs'           // PCS / Inverter (パワコン)
+  | 'cubicle'       // Cubicle / Transformer (キュービクル・変圧器)
+  | 'pole_konai'    // 構内1号柱 (Site Pole #1)
+  | 'pole_renkei';  // 希望連系柱 (Desired Utility Interconnection Pole)
+
+export interface Point2D {
+  x: number; // world meters (origin 0,0 at top-left of canvas world)
+  y: number; // world meters
+}
+
+export interface CadEquipmentItem {
+  id: string;
+  category: EquipmentCategory;
+  label: string;
+  sublabel?: string;
+  x: number;        // center X in meters
+  y: number;        // center Y in meters
+  w: number;        // width in meters
+  d: number;        // depth in meters
+  angleDeg: number; // free rotation angle in degrees
+  kwh?: number;
+  kw?: number;
+}
+
+export type HatchPatternType = 'diagonal_red' | 'diagonal_gray' | 'cross_blue' | 'dots_concrete';
+
+export type CadPrimitive =
+  | { id: string; type: 'line'; x1: number; y1: number; x2: number; y2: number; color: string; dashed?: boolean; width?: number }
+  | { id: string; type: 'rect'; x: number; y: number; w: number; h: number; color: string; dashed?: boolean }
+  | { id: string; type: 'circle'; cx: number; cy: number; r: number; color: string; dashed?: boolean }
+  | { id: string; type: 'arc'; p1: Point2D; p2: Point2D; p3: Point2D; color: string }
+  | { id: string; type: 'hatch'; points: Point2D[]; pattern: HatchPatternType; label?: string }
+  | { id: string; type: 'leader'; target: Point2D; elbow: Point2D; text: string; color: string }
+  | { id: string; type: 'text'; x: number; y: number; text: string; fontSizeM: number; color: string }
+  | { id: string; type: 'dimension'; p1: Point2D; p2: Point2D; color: string };
+
+export interface UnderlayLayer {
+  kind: 'none' | 'pdf_image' | 'satellite_map';
+  name: string;
+  imageUrl: string;
+  imageWidthPx: number;
+  imageHeightPx: number;
+  // Physical world size of the underlay image in meters
+  worldWidthM: number;
+  worldHeightM: number;
+  offsetX: number; // meters
+  offsetY: number; // meters
+  opacity: number; // 0.1 to 1.0
+  locked: boolean;
+  // Optional geo metadata for satellite map mode
+  lat?: number;
+  lon?: number;
+  mapZoom?: number;
+}
+
+export interface AiLayoutSpec {
+  bessCount: number;
+  bessW: number;
+  bessD: number;
+  bessKwhEach: number;
+  pcsW: number;
+  pcsD: number;
+  includePcs: boolean;
+  cubicleW: number;
+  cubicleD: number;
+  boundaryClearanceM: number; // 3.0m standard or 1.0m with firewall
+  interGapM: number;          // 3.0m standard or 1.5m with firewall
+  hasFirewall: boolean;
+}
+
+export interface HaichiCadDocument {
+  underlay: UnderlayLayer;
+  sitePolygon: Point2D[]; // Closed polygon in meters
+  equipment: CadEquipmentItem[];
+  primitives: CadPrimitive[];
+  aiSpec: AiLayoutSpec;
+}

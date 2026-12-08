@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   X, 
   Calculator, 
@@ -22,21 +22,31 @@ import {
   reducedModalCardVariants 
 } from '../../utils/motionConfig';
 
+export interface DesignQuotePrefill {
+  projectType?: 'solar' | 'bess' | 'hybrid' | 'substation';
+  capacityMw?: number;
+  voltageLevel?: 'high' | 'extra_high';
+  note?: string;
+}
+
 interface DesignQuotationModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenEngineeringTools?: () => void;
+  prefill?: DesignQuotePrefill | null;
 }
 
 export const DesignQuotationModal: React.FC<DesignQuotationModalProps> = ({
   isOpen,
   onClose,
-  onOpenEngineeringTools
+  onOpenEngineeringTools,
+  prefill
 }) => {
   // Config state for design quote
-  const [projectType, setProjectType] = useState<'solar' | 'bess' | 'hybrid' | 'substation'>('solar');
+  const [projectType, setProjectType] = useState<'solar' | 'bess' | 'hybrid' | 'substation'>('bess');
   const [capacityMw, setCapacityMw] = useState<number>(2.0);
   const [voltageLevel, setVoltageLevel] = useState<'high' | 'extra_high'>('high'); // 6.6kV vs 22/66kV
+  const [mailtoUrl, setMailtoUrl] = useState<string>('');
   
   // Selected scopes
   const [scopes, setScopes] = useState<{ [key: string]: boolean }>({
@@ -63,6 +73,16 @@ export const DesignQuotationModal: React.FC<DesignQuotationModalProps> = ({
   const [quoteId, setQuoteId] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const shouldReduceMotion = useReducedMotion();
+
+  useEffect(() => {
+    if (isOpen && prefill) {
+      if (prefill.projectType) setProjectType(prefill.projectType);
+      if (prefill.capacityMw) setCapacityMw(Math.min(50, Math.max(0.5, Number(prefill.capacityMw.toFixed(1)))));
+      if (prefill.voltageLevel) setVoltageLevel(prefill.voltageLevel);
+      if (prefill.note) setFormData(prev => ({ ...prev, comments: prefill.note || prev.comments }));
+      setIsSuccess(false);
+    }
+  }, [isOpen, prefill]);
 
   const toggleScope = (key: string) => {
     setScopes(prev => ({ ...prev, [key]: !prev[key] }));
@@ -128,42 +148,30 @@ export const DesignQuotationModal: React.FC<DesignQuotationModalProps> = ({
     setErrorMessage(null);
 
     const generatedId = `EST-${Date.now().toString(36).toUpperCase().slice(-6)}`;
-
-    try {
-      const payload = {
-        type: 'design_quotation',
-        inquiryId: generatedId,
-        company: formData.company,
-        department: formData.department,
-        name: formData.name,
-        email: formData.email,
-        phone: formData.phone,
-        message: `【設計見積作成依頼】
+    const bodyText = `【設計見積作成依頼】
+受付番号: ${generatedId}
+貴社名: ${formData.company} (${formData.department})
+ご担当者様: ${formData.name}
+メール: ${formData.email} / TEL: ${formData.phone}
 設備区分: ${projectType}
 容量規模: ${capacityMw} MW (${voltageLevel === 'extra_high' ? '特別高圧 22kV/66kV' : '高圧 6.6kV'})
 設置予定地: ${formData.prefecture}
 概算見積レンジ: ¥${estimate.minPrice.toLocaleString()} 〜 ¥${estimate.maxPrice.toLocaleString()}
 希望工期: 約${estimate.weeks}週間
 選択設計項目: ${Object.entries(scopes).filter(([_, v]) => v).map(([k]) => k).join(', ')}
-備考: ${formData.comments}`,
-        interest: 'design_quotation'
-      };
+備考: ${formData.comments}`;
 
-      await fetch('/api/inquiries', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
+    try {
+      const saved = JSON.parse(localStorage.getItem('solnexa_quotes_log') || '[]');
+      saved.unshift({ id: generatedId, company: formData.company, name: formData.name, bodyText, createdAt: new Date().toISOString() });
+      localStorage.setItem('solnexa_quotes_log', JSON.stringify(saved.slice(0, 30)));
+    } catch {}
 
-      setQuoteId(generatedId);
-      setIsSuccess(true);
-    } catch {
-      // Still set success for UX demo
-      setQuoteId(generatedId);
-      setIsSuccess(true);
-    } finally {
-      setIsSubmitting(false);
-    }
+    const subject = encodeURIComponent(`[SOLNEXA 設計見積依頼 ${generatedId}] ${formData.company} (${capacityMw}MW)`);
+    setMailtoUrl(`mailto:hoanganhtuan.solnexa@gmail.com?subject=${subject}&body=${encodeURIComponent(bodyText)}`);
+    setQuoteId(generatedId);
+    setIsSuccess(true);
+    setIsSubmitting(false);
   };
 
   return (
@@ -190,7 +198,7 @@ export const DesignQuotationModal: React.FC<DesignQuotationModalProps> = ({
           <div className="flex items-center gap-2.5">
             <span className="w-2.5 h-2.5 bg-[#d81a28] rounded-xs" />
             <div>
-              <h3 className="text-base sm:text-lg font-bold tracking-tight">
+              <h3 className="text-base sm:text-lg font-bold tracking-tight !text-white">
                 無料 設計見積シミュレーター &amp; 正式見積書発行
               </h3>
               <p className="text-xs text-slate-300 font-normal">
@@ -240,6 +248,15 @@ export const DesignQuotationModal: React.FC<DesignQuotationModalProps> = ({
               </div>
 
               <div className="pt-4 flex flex-wrap justify-center gap-3">
+                {mailtoUrl && (
+                  <a
+                    href={mailtoUrl}
+                    className="px-5 py-2.5 bg-[#d81a28] hover:bg-[#b51420] text-white text-xs font-bold rounded-md transition-colors inline-flex items-center gap-1.5"
+                  >
+                    <span>メールソフトで正式依頼を送信</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </a>
+                )}
                 <button
                   onClick={onClose}
                   className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-md transition-colors cursor-pointer"

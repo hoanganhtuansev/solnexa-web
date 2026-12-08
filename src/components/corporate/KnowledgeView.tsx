@@ -155,34 +155,15 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
 
   const isAdmin = Boolean(currentUser?.isAdmin);
 
-  // Load articles from backend API on mount, with fallback to initial
+  // Load locally saved articles if any (zero broken /api calls on static host)
   useEffect(() => {
-    const fetchArticles = async () => {
+    const saved = localStorage.getItem('solnexa_custom_articles');
+    if (saved) {
       try {
-        const res = await fetch('/api/articles');
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data) && data.length > 0) {
-            // Ensure our specialized UI/UX design article is always present and top
-            const hasDesignArticle = data.some((a: ArticleData) => a.id === 'solar-frontier-ui-ux-design');
-            if (!hasDesignArticle) {
-              setArticles([INITIAL_ARTICLES[0], ...data]);
-            } else {
-              setArticles(data);
-            }
-          }
-        }
-      } catch (e) {
-        // Fallback to local storage or initial
-        const saved = localStorage.getItem('solnexa_custom_articles');
-        if (saved) {
-          try {
-            setArticles(JSON.parse(saved));
-          } catch {}
-        }
-      }
-    };
-    fetchArticles();
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) setArticles(parsed);
+      } catch {}
+    }
   }, []);
 
   const handleOpenCreate = () => {

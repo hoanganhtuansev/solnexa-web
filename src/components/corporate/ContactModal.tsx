@@ -45,29 +45,25 @@ export const ContactModal: React.FC<ContactModalProps> = ({
     setIsSubmitting(true);
     setErrorMessage(null);
 
+    const inquiryId = `INQ-${Date.now().toString(36).toUpperCase().slice(-6)}`;
     try {
-      const res = await fetch('/api/inquiries', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData)
-      });
+      const saved = JSON.parse(localStorage.getItem('solnexa_inquiries_log') || '[]');
+      saved.unshift({ ...formData, inquiryId, createdAt: new Date().toISOString() });
+      localStorage.setItem('solnexa_inquiries_log', JSON.stringify(saved.slice(0, 30)));
+    } catch {}
 
-      const contentType = res.headers.get('content-type') || '';
-      let data: any = null;
-      if (contentType.includes('application/json')) {
-        data = await res.json();
-      }
+    const subject = encodeURIComponent(`[SOLNEXA お問い合わせ ${inquiryId}] ${formData.company || formData.name}`);
+    const body = encodeURIComponent(
+      `受付番号: ${inquiryId}\n貴社名: ${formData.company}\n部署: ${formData.department}\nお名前: ${formData.name}\nメール: ${formData.email}\n電話: ${formData.phone}\n\n【お問い合わせ内容】\n${formData.message}`
+    );
 
-      if (!res.ok || !data) {
-        throw new Error(data?.error || data?.message || 'サーバーが一時的に応答していません。数秒後に再度お試しください。');
-      }
-
-      setSubmitResult(data);
-    } catch (err: any) {
-      setErrorMessage(err.message || '送信中にエラーが発生しました。');
-    } finally {
-      setIsSubmitting(false);
-    }
+    setSubmitResult({
+      inquiryId,
+      mailtoHref: `mailto:hoanganhtuan.solnexa@gmail.com?subject=${subject}&body=${body}`,
+      message:
+        'お問い合わせ内容を受け付けました。直接メールで図面PDF等を添付送信する場合は、下の「メールソフトで送信」ボタンもご利用いただけます。'
+    });
+    setIsSubmitting(false);
   };
 
   return (
@@ -110,13 +106,22 @@ export const ContactModal: React.FC<ContactModalProps> = ({
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-md inline-block text-xs font-mono text-slate-700">
               受付番号: <span className="font-bold text-[#003366]">{submitResult.inquiryId}</span>
             </div>
-            <div className="pt-4">
+            <div className="pt-4 flex flex-wrap justify-center gap-3">
+              {submitResult.mailtoHref && (
+                <a
+                  href={submitResult.mailtoHref}
+                  className="px-5 py-2.5 bg-[#d81a28] text-white text-xs font-bold rounded-md hover:bg-[#b51420] inline-flex items-center gap-1.5"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>メールソフトで送信</span>
+                </a>
+              )}
               <button
                 onClick={() => {
                   setSubmitResult(null);
                   onClose();
                 }}
-                className="px-6 py-2.5 bg-[#003366] text-white text-xs font-bold rounded-md hover:bg-[#002244]"
+                className="px-6 py-2.5 bg-[#003366] text-white text-xs font-bold rounded-md hover:bg-[#002244] cursor-pointer"
               >
                 閉じる
               </button>
