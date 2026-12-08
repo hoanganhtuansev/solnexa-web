@@ -1,740 +1,337 @@
-import React, { useState, useEffect } from 'react';
-import { Sidebar, ProjectSubView } from './components/Sidebar';
-import { Header } from './components/Header';
-import { ActiveTab } from './components/Navbar';
-import { DashboardTab } from './components/DashboardTab';
-import { ProjectsTab } from './components/ProjectsTab';
-import { ProjectWorkspace } from './components/ProjectWorkspace';
-import { CableLibraryTab } from './components/CableLibraryTab';
-import { PriceBookTab } from './components/PriceBookTab';
-import { IngestionTab } from './components/IngestionTab';
-import { ReviewWorkbench } from './components/ReviewWorkbench';
-import { EquipmentLibrary } from './components/EquipmentLibrary';
-import { EngineeringCalculators } from './components/EngineeringCalculators';
-import { QuickEngineeringTab } from './components/QuickEngineeringTab';
-import { BOQQuotation } from './components/BOQQuotation';
-import { DiagnosticsModal } from './components/DiagnosticsModal';
-import { SettingsModal } from './components/SettingsModal';
-import { SettingsTab } from './components/SettingsTab';
-import { IngestionResult, DashboardStats } from './types';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  LayoutGrid,
+  GitFork,
+  TrendingUp,
+  FolderOpen,
+  Save,
+  Plus,
+  Trash2,
+  Info,
+  X,
+  Check,
+  Zap
+} from 'lucide-react';
+import { BessProjectState, createPresetProject } from './types/bessProject';
+import { HaichiCadTab } from './components/workspace/HaichiCadTab';
+import { TansenCadTab } from './components/workspace/TansenCadTab';
+import { BessRoiTab } from './components/workspace/BessRoiTab';
 
-// Corporate Portal Components (Solar Frontier & JPEA standard style)
-import { CorporateHeader, CorporateTab } from './components/corporate/CorporateHeader';
-import { CorporateFooter } from './components/corporate/CorporateFooter';
-import { CorporateHomeView } from './components/corporate/CorporateHomeView';
-import { SolutionsView } from './components/corporate/SolutionsView';
-import { KnowledgeView } from './components/corporate/KnowledgeView';
-import { ProductsView } from './components/corporate/ProductsView';
-import { ProjectsView } from './components/corporate/ProjectsView';
-import { NewsView } from './components/corporate/NewsView';
-import { AiConsultantView } from './components/corporate/AiConsultantView';
-import { CompanyView, CompanySubTab } from './components/corporate/CompanyView';
-import { LoginModal } from './components/corporate/LoginModal';
-import { ContactModal } from './components/corporate/ContactModal';
-import { CompanyProfileModal } from './components/corporate/CompanyProfileModal';
-import { ChatBotWidget } from './components/corporate/ChatBotWidget';
+const STORAGE_KEY = 'solnexa_bess_projects_v3';
+
+type MainTab = 'haichi' | 'tansen' | 'roi';
+
+function loadSavedProjects(): BessProjectState[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [createPresetProject('hv_2mw')];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+  } catch {}
+  return [createPresetProject('hv_2mw')];
+}
 
 export default function App() {
-  // Top-level mode: 'corporate' (Portal website) vs 'engineering' (Comprehensive Design Workspace)
-  const [portalMode, setPortalMode] = useState<'corporate' | 'engineering'>('corporate');
+  const [activeTab, setActiveTab] = useState<MainTab>('haichi');
   const [lang, setLang] = useState<'JP' | 'EN'>('JP');
-  const [corporateTab, setCorporateTab] = useState<CorporateTab>('home');
-  const [companySubTab, setCompanySubTab] = useState<CompanySubTab>('overview');
-  const [activeTab, setActiveTab] = useState<ActiveTab>('quick-engineering');
-  const [activeProjectId, setActiveProjectId] = useState<string>('proj-chiba-solar');
-  const [projectSubView, setProjectSubView] = useState<ProjectSubView>('overview');
-  
-  // Modals & User State
-  const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
-  const [isContactModalOpen, setIsContactModalOpen] = useState(false);
-  const [isCompanyProfileOpen, setIsCompanyProfileOpen] = useState(false);
-  const [contactDefaultType, setContactDefaultType] = useState('technical_consulting');
-  const [activeAiPrompt, setActiveAiPrompt] = useState<string | undefined>(undefined);
-  const [solutionSubTab, setSolutionSubTab] = useState<'bess' | 'solar' | 'ppa' | 'grid' | 'ems'>('grid');
-  const [isChatBotOpen, setIsChatBotOpen] = useState(false);
-  
-  // Default to guest mode (unauthenticated client) whenever opened
-  const [currentUser, setCurrentUser] = useState<any>(null);
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [savedProjects, setSavedProjects] = useState<BessProjectState[]>(() => loadSavedProjects());
+  const [project, setProject] = useState<BessProjectState>(() => loadSavedProjects()[0]);
+
+  const [isProjectMenuOpen, setIsProjectMenuOpen] = useState(false);
+  const [isDisclaimerOpen, setIsDisclaimerOpen] = useState(false);
+  const [saveToast, setSaveToast] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const isEn = lang === 'EN';
+
+  // Auto-persist savedProjects to LocalStorage (zero 404 API calls!)
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(savedProjects));
+    } catch {}
+  }, [savedProjects]);
 
   useEffect(() => {
-    // Check real backend session via HttpOnly signed cookie on initial load
-    fetch('/api/auth/me', { credentials: 'include' })
-      .then(res => res.json())
-      .then(data => {
-        if (data && data.user) {
-          setCurrentUser(data.user);
-          setIsLoggedIn(true);
-        } else {
-          setCurrentUser(null);
-          setIsLoggedIn(false);
-        }
-      })
-      .catch(() => {
-        setCurrentUser(null);
-        setIsLoggedIn(false);
-      });
-  }, []);
-
-  const handleLoginSuccess = (user: any) => {
-    setCurrentUser(user);
-    setIsLoggedIn(true);
-  };
-
-  const handleLogout = async () => {
-    try {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'include'
-      });
-    } catch (err) {
-      console.error('Logout error:', err);
-    }
-    setIsLoggedIn(false);
-    setCurrentUser(null);
-  };
-
-  const handleNavigateCorporate = (tab: CorporateTab, subTab?: string) => {
-    setCorporateTab(tab);
-    if (tab === 'solutions' && subTab) {
-      setSolutionSubTab(subTab as any);
-    }
-    if (tab === 'company' && subTab) {
-      setCompanySubTab(subTab as CompanySubTab);
-    }
-    setIsCompanyProfileOpen(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleOpenDesignQuotation = () => {
-    setContactDefaultType('design_quotation');
-    setIsContactModalOpen(true);
-  };
-
-  const [quickToolInitialTab, setQuickToolInitialTab] = useState<
-    | 'bess-curtailment'
-    | 'grid-application'
-    | 'bess-fire-safety'
-    | 'snow-weather'
-    | 'jis-wind-load'
-    | 'kyokuto-vdrop'
-    | 'circuit-vdrop'
-  >('bess-curtailment');
-
-  const handleOpenEngineeringTool = (view: any, projectId: string = 'proj-chiba-solar') => {
-    setActiveProjectId(projectId);
-    const quickTools = [
-      'bess-curtailment',
-      'grid-application',
-      'bess-fire-safety',
-      'snow-weather',
-      'jis-wind-load',
-      'kyokuto-vdrop',
-      'circuit-vdrop'
-    ];
-    if (quickTools.includes(view)) {
-      setQuickToolInitialTab(view);
-      setActiveTab('quick-engineering');
-      setPortalMode('engineering');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    if (view === 'overview' || view === 'bess-storage' || view === 'cable-voltage-drop') {
-      setQuickToolInitialTab(
-        view === 'bess-storage'
-          ? 'bess-curtailment'
-          : view === 'cable-voltage-drop'
-          ? 'kyokuto-vdrop'
-          : 'bess-curtailment'
-      );
-      setActiveTab('quick-engineering');
-      setPortalMode('engineering');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    setProjectSubView(view);
-    setActiveTab('workspace');
-    setPortalMode('engineering');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  // Engineering internal states
-  const [pendingCount, setPendingCount] = useState<number>(0);
-  const [approvedCount, setApprovedCount] = useState<number>(0);
-  const [activeModelForReview, setActiveModelForReview] = useState<string | undefined>(undefined);
-  const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState(false);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [aiProviderName, setAiProviderName] = useState<string>('Gemini 3.8 Flash');
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
-
-  // Load stats from backend
-  const refreshStats = async () => {
-    try {
-      const res = await fetch('/api/stats');
-      if (res.ok) {
-        const stats: DashboardStats = await res.json();
-        setPendingCount(stats.pendingVerificationCount);
-        setApprovedCount(stats.approvedEquipmentCount);
+    const onOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setIsProjectMenuOpen(false);
       }
-    } catch (err) {
-      console.error('Failed to fetch stats:', err);
-    }
-  };
-
-  // Check URL parameters on initial load
-  useEffect(() => {
-    const urlParams = new URLSearchParams(window.location.search);
-    if (urlParams.get('debug') === '1') {
-      setIsDiagnosticsOpen(true);
-    }
-    const modeParam = urlParams.get('mode');
-    if (modeParam === 'tools' || modeParam === 'engineering') {
-      setPortalMode('engineering');
-    }
-    const corpTabParam = urlParams.get('section') as CorporateTab;
-    if (corpTabParam) {
-      setCorporateTab(corpTabParam);
-      setPortalMode('corporate');
-    }
-    const tabParam = urlParams.get('tab') as ActiveTab;
-    if (tabParam) {
-      setActiveTab(tabParam);
-      setPortalMode('engineering');
-    }
-    const projectParam = urlParams.get('project');
-    if (projectParam) {
-      setActiveProjectId(projectParam);
-      setActiveTab('workspace');
-      setPortalMode('engineering');
-    }
-    refreshStats();
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
   }, []);
 
-  const handleIngestionComplete = (result: IngestionResult) => {
-    refreshStats();
-    setActiveModelForReview(result.equipment.id);
-    setActiveTab('review');
-    setPortalMode('engineering');
+  const handleSaveCurrentProject = () => {
+    const stamped = { ...project, updatedAt: Date.now() };
+    setProject(stamped);
+    setSavedProjects(prev => {
+      const exists = prev.some(p => p.id === stamped.id);
+      return exists ? prev.map(p => (p.id === stamped.id ? stamped : p)) : [stamped, ...prev];
+    });
+    setSaveToast(true);
+    setTimeout(() => setSaveToast(false), 2000);
   };
 
-  const handleNavigateToReview = (modelId: string) => {
-    setActiveModelForReview(modelId);
-    setActiveTab('review');
-    setPortalMode('engineering');
+  const handleCreateNewProject = () => {
+    const fresh = {
+      ...createPresetProject('hv_2mw'),
+      id: `proj-${Date.now()}`,
+      projectName: isEn ? `New BESS Site #${savedProjects.length + 1}` : `新規系統用蓄電所 候補地 #${savedProjects.length + 1}`
+    };
+    setProject(fresh);
+    setSavedProjects(prev => [fresh, ...prev]);
+    setIsProjectMenuOpen(false);
   };
 
-  const handleCommittedToLibrary = (modelId: string) => {
-    refreshStats();
-    setActiveTab('library');
-    setPortalMode('engineering');
+  const handleDeleteProject = (id: string) => {
+    setSavedProjects(prev => {
+      const next = prev.filter(p => p.id !== id);
+      if (next.length === 0) {
+        const fallback = createPresetProject('hv_2mw');
+        setProject(fallback);
+        return [fallback];
+      }
+      if (project.id === id) setProject(next[0]);
+      return next;
+    });
   };
 
-  const handleOpenProject = (projectId: string, view: ProjectSubView = 'overview') => {
-    setActiveProjectId(projectId);
-    setProjectSubView(view);
-    setActiveTab('workspace');
-    setPortalMode('engineering');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  const handleLoadPreset = (preset: 'hv_2mw' | 'ehv_10mw' | 'fip_kyushu') => {
+    const p = createPresetProject(preset);
+    setProject({ ...p, id: project.id });
   };
 
-  const handleNewProject = (type: 'SOLAR_PV' | 'BESS') => {
-    if (type === 'SOLAR_PV') {
-      setActiveProjectId('proj-chiba-solar');
-      setProjectSubView('overview');
-      setActiveTab('workspace');
-    } else {
-      setActiveProjectId('proj-tokyo-bess');
-      setProjectSubView('overview');
-      setActiveTab('workspace');
-    }
-    setPortalMode('engineering');
-  };
-
-  const handleQuickTool = (toolName: string) => {
-    setActiveProjectId('proj-chiba-solar');
-    setActiveTab('workspace');
-    setPortalMode('engineering');
-    if (toolName === 'cables') {
-      setProjectSubView('cable-voltage-drop');
-    } else if (toolName === 'string-design') {
-      setProjectSubView('string-design');
-    } else if (toolName === 'pcs') {
-      setProjectSubView('pcs');
-    } else if (toolName === 'transformer') {
-      setProjectSubView('transformer');
-    } else if (toolName === 'quotation') {
-      setProjectSubView('quotation');
-    } else {
-      setProjectSubView('overview');
-    }
-  };
-
-  const handleProviderChanged = (provider: string) => {
-    if (provider === 'gemini') setAiProviderName('Gemini 3.8 Flash');
-    else if (provider === 'openai') setAiProviderName('OpenAI GPT-4o');
-    else if (provider === 'claude') setAiProviderName('Claude 3.5 Sonnet');
-    else setAiProviderName(provider);
-  };
-
-  // --- RENDER 1: CORPORATE PORTAL WEBSITE (Mode: 'corporate') ---
-  if (portalMode === 'corporate') {
-    return (
-      <div className="min-h-screen flex flex-col bg-[#f8fafc] text-slate-800 font-sans selection:bg-amber-500/20 selection:text-amber-900 overflow-x-hidden w-full max-w-full">
-        {/* Corporate Global Header */}
-        <CorporateHeader
-          currentTab={corporateTab}
-          lang={lang}
-          onChangeLang={setLang}
-          onNavigateTab={handleNavigateCorporate}
-          onOpenEngineeringTools={() => {
-            setPortalMode('engineering');
-            setActiveTab('quick-engineering');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onOpenEngineeringTool={handleOpenEngineeringTool}
-          onOpenLogin={() => setIsLoginModalOpen(true)}
-          onOpenContact={() => {
-            setContactDefaultType('technical_consulting');
-            setIsContactModalOpen(true);
-          }}
-          onOpenDesignQuotation={handleOpenDesignQuotation}
-          onOpenCompanyProfile={() => handleNavigateCorporate('company')}
-          onOpenChatBot={() => setIsChatBotOpen(true)}
-          isLoggedIn={isLoggedIn}
-          currentUser={currentUser}
-          onLogout={handleLogout}
-          onAskAiPrompt={(prompt) => {
-            setActiveAiPrompt(prompt);
-            setCorporateTab('ai-advisor');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-        />
-
-        {/* Corporate Main Content */}
-        <main className="flex-1 w-full">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={corporateTab}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.18 }}
-              className="w-full flex-1"
-            >
-              {corporateTab === 'home' && (
-                <CorporateHomeView
-                  lang={lang}
-                  onNavigateTab={handleNavigateCorporate}
-                  onOpenEngineeringTools={() => {
-                    setPortalMode('engineering');
-                    setActiveTab('quick-engineering');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  onOpenEngineeringTool={handleOpenEngineeringTool}
-                  onOpenContact={() => {
-                    setContactDefaultType('technical_consulting');
-                    setIsContactModalOpen(true);
-                  }}
-                  onOpenCompanyProfile={() => handleNavigateCorporate('company')}
-                  onOpenLogin={() => setIsLoginModalOpen(true)}
-                  onOpenChatBot={() => setIsChatBotOpen(true)}
-                  isLoggedIn={isLoggedIn}
-                  isAdmin={Boolean(currentUser?.isAdmin)}
-                  currentUser={currentUser}
-                  onAskAiPrompt={(prompt) => {
-                    setActiveAiPrompt(prompt);
-                    setCorporateTab('ai-advisor');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                />
-              )}
-
-              {corporateTab !== 'home' && (
-                <div className="max-w-7xl mx-auto px-6 lg:px-12 py-10">
-                  {corporateTab === 'solutions' && (
-                    <SolutionsView
-                      initialTab={solutionSubTab}
-                      onOpenContact={handleOpenDesignQuotation}
-                      onOpenEngineeringTools={() => {
-                        setPortalMode('engineering');
-                        setActiveTab('workspace');
-                        setProjectSubView('overview');
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                    />
-                  )}
-
-                  {corporateTab === 'knowledge' && (
-                    <KnowledgeView
-                      onOpenEngineeringTools={() => {
-                        setPortalMode('engineering');
-                        setActiveTab('quick-engineering');
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                      onOpenContact={() => {
-                        setContactDefaultType('technical_consulting');
-                        setIsContactModalOpen(true);
-                      }}
-                      currentUser={currentUser}
-                      isLoggedIn={isLoggedIn}
-                      onOpenLogin={() => setIsLoginModalOpen(true)}
-                    />
-                  )}
-
-                  {corporateTab === 'products' && (
-                    <ProductsView
-                      onOpenContact={() => {
-                        setContactDefaultType('equipment_quotation');
-                        setIsContactModalOpen(true);
-                      }}
-                      onOpenEngineeringTools={() => {
-                        setPortalMode('engineering');
-                        setActiveTab('library');
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                    />
-                  )}
-
-                  {corporateTab === 'projects' && (
-                    <ProjectsView
-                      onOpenContact={() => {
-                        setContactDefaultType('bess_project');
-                        setIsContactModalOpen(true);
-                      }}
-                      onOpenEngineeringTools={() => {
-                        setPortalMode('engineering');
-                        setActiveTab('projects');
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                    />
-                  )}
-
-                  {corporateTab === 'news' && (
-                    <NewsView
-                      onOpenContact={() => {
-                        setContactDefaultType('catalog_request');
-                        setIsContactModalOpen(true);
-                      }}
-                      isAdmin={Boolean(currentUser?.isAdmin)}
-                      currentUser={currentUser}
-                    />
-                  )}
-
-                  {corporateTab === 'ai-advisor' && (
-                    <AiConsultantView
-                      initialPrompt={activeAiPrompt}
-                      onOpenContact={() => {
-                        setContactDefaultType('technical_consulting');
-                        setIsContactModalOpen(true);
-                      }}
-                      onOpenEngineeringTools={() => {
-                        setPortalMode('engineering');
-                        setActiveTab('dashboard');
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                    />
-                  )}
-
-                  {corporateTab === 'company' && (
-                    <CompanyView
-                      initialTab={companySubTab}
-                      onOpenContact={() => {
-                        setContactDefaultType('technical_consulting');
-                        setIsContactModalOpen(true);
-                      }}
-                      onOpenDesignQuotation={handleOpenDesignQuotation}
-                      onNavigateTab={handleNavigateCorporate}
-                    />
-                  )}
-                </div>
-              )}
-            </motion.div>
-          </AnimatePresence>
-        </main>
-
-        {/* Corporate Global Footer */}
-        <CorporateFooter
-          onNavigateTab={handleNavigateCorporate}
-          onOpenEngineeringTools={() => {
-            setPortalMode('engineering');
-            setActiveTab('dashboard');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onOpenContact={() => {
-            setContactDefaultType('technical_consulting');
-            setIsContactModalOpen(true);
-          }}
-          onOpenCompanyProfile={() => handleNavigateCorporate('company')}
-        />
-
-        {/* Modals */}
-        <LoginModal
-          isOpen={isLoginModalOpen}
-          onClose={() => setIsLoginModalOpen(false)}
-          onLoginSuccess={handleLoginSuccess}
-          currentUser={currentUser}
-        />
-
-        <ContactModal
-          isOpen={isContactModalOpen}
-          onClose={() => setIsContactModalOpen(false)}
-          defaultType={contactDefaultType}
-        />
-
-        <CompanyProfileModal
-          isOpen={isCompanyProfileOpen}
-          onClose={() => setIsCompanyProfileOpen(false)}
-          onOpenContact={() => {
-            setIsCompanyProfileOpen(false);
-            setContactDefaultType('technical_consulting');
-            setIsContactModalOpen(true);
-          }}
-          onOpenDesignQuotation={() => {
-            setIsCompanyProfileOpen(false);
-            handleOpenDesignQuotation();
-          }}
-        />
-
-        {/* Floating Multi-Turn Gemini AI Technical Chatbot */}
-        <ChatBotWidget
-          isOpen={isChatBotOpen}
-          onOpen={() => setIsChatBotOpen(true)}
-          onClose={() => setIsChatBotOpen(false)}
-          onOpenContact={() => {
-            setContactDefaultType('technical_consulting');
-            setIsContactModalOpen(true);
-          }}
-          onOpenEngineeringTools={() => {
-            setPortalMode('engineering');
-            setActiveTab('dashboard');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onOpenDesignQuotation={handleOpenDesignQuotation}
-        />
-      </div>
-    );
-  }
-
-  // --- RENDER 2: INTEGRATED ENGINEERING DESIGN PLATFORM (Mode: 'engineering') ---
   return (
-    <div className="min-h-screen text-slate-800 bg-[#f8fafc] font-sans selection:bg-amber-500/20 selection:text-amber-900 relative overflow-x-hidden flex">
-      {/* Mobile Sidebar Overlay Backdrop */}
-      {isMobileSidebarOpen && (
-        <div
-          onClick={() => setIsMobileSidebarOpen(false)}
-          className="fixed inset-0 bg-slate-950/40 backdrop-blur-xs z-30 md:hidden transition-opacity"
-        />
-      )}
+    <div className="min-h-screen h-screen flex flex-col bg-slate-50 text-slate-800 font-sans overflow-hidden">
+      {/* SINGLE MINIMALIST 52px JAPANESE WEB APP TOP BAR */}
+      <header className="h-[52px] bg-white border-b border-slate-200 px-3 sm:px-5 flex items-center justify-between gap-2 shrink-0 z-30">
+        {/* Left: Clean Brand Identity (Honest Independent Engineering Tool) */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="w-7 h-7 rounded-lg bg-[#002B49] text-white flex items-center justify-center shadow-2xs">
+            <Zap className="w-4 h-4 text-amber-300" />
+          </div>
+          <div className="leading-tight">
+            <div className="flex items-center gap-1.5">
+              <span className="text-sm font-black tracking-tight text-[#002B49]">SOLNEXA</span>
+              <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                BESS CAD
+              </span>
+            </div>
+            <span className="text-[10px] text-slate-500 hidden xl:block">
+              {isEn ? 'Japan Grid BESS Layout, SLD & ROI Tool' : '系統用蓄電池 配置図・単線図・収支試算'}
+            </span>
+          </div>
+        </div>
 
-      {/* 1. Left Vertical Dark Navy Sidebar */}
-      <Sidebar
-        activeTab={activeTab}
-        onSelectTab={tab => {
-          setActiveTab(tab);
-          if (tab === 'workspace') setProjectSubView('overview');
-        }}
-        activeProjectSubView={projectSubView}
-        onSelectProjectSubView={view => {
-          setProjectSubView(view);
-          setActiveTab('workspace');
-        }}
-        onExitProjectToProjects={() => setActiveTab('projects')}
-        isCollapsed={isSidebarCollapsed}
-        onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-        isMobileOpen={isMobileSidebarOpen}
-        onMobileClose={() => setIsMobileSidebarOpen(false)}
-        onBackToCorporate={() => {
-          setPortalMode('corporate');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        activeQuickTool={quickToolInitialTab}
-        onSelectQuickTool={tool => {
-          setQuickToolInitialTab(tool as any);
-          setActiveTab('quick-engineering');
-        }}
-      />
+        {/* Center: 3 Connected Workflow Tabs */}
+        <nav className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/90 gap-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab('haichi')}
+            className={`px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'haichi'
+                ? 'bg-[#002B49] text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+            }`}
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span>{isEn ? '1. Site Layout' : '① 配置図・消防離隔'}</span>
+          </button>
 
-      {/* 2. Main Web Layout Area */}
-      <div
-        className={`flex-1 flex flex-col min-w-0 transition-all duration-250 ease-in-out relative z-10 ${
-          isSidebarCollapsed ? 'md:pl-16' : 'md:pl-64'
-        }`}
-      >
-        {/* Top Header Bar */}
-        <Header
-          activeTab={activeTab}
-          onSelectTab={setActiveTab}
-          lang={lang}
-          onChangeLang={setLang}
-          projectName="Chiba Factory Solar"
-          activeProjectSubView={projectSubView}
-          onSelectProjectSubView={setProjectSubView}
-          onToggleMobileSidebar={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
-          isSidebarCollapsed={isSidebarCollapsed}
-          onOpenSettings={() => setActiveTab('settings')}
-          onBackToCorporate={() => {
-            setPortalMode('corporate');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          currentUser={currentUser}
-          isLoggedIn={isLoggedIn}
-          onLogout={handleLogout}
-          onOpenLogin={() => setIsLoginModalOpen(true)}
-        />
+          <button
+            type="button"
+            onClick={() => setActiveTab('tansen')}
+            className={`px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'tansen'
+                ? 'bg-[#002B49] text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+            }`}
+          >
+            <GitFork className="w-3.5 h-3.5" />
+            <span>{isEn ? '2. Single Line (SLD)' : '② 単線結線図 (申請)'}</span>
+          </button>
 
-        {/* Animated Main Content View */}
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-7xl w-full mx-auto">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={`${activeTab}-${projectSubView}`}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.18 }}
-              className="w-full flex-1"
+          <button
+            type="button"
+            onClick={() => setActiveTab('roi')}
+            className={`px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'roi'
+                ? 'bg-[#002B49] text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+            }`}
+          >
+            <TrendingUp className="w-3.5 h-3.5" />
+            <span>{isEn ? '3. JEPX & ROI' : '③ 収支・JEPX試算'}</span>
+          </button>
+        </nav>
+
+        {/* Right: LocalStorage Save / Switch + JP/EN + Disclaimer */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Save Current Button */}
+          <button
+            type="button"
+            onClick={handleSaveCurrentProject}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+              saveToast
+                ? 'bg-emerald-600 text-white border-emerald-600'
+                : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+            }`}
+            title="現在の案件をブラウザに保存"
+          >
+            {saveToast ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5 text-slate-500" />}
+            <span className="hidden md:inline">{saveToast ? (isEn ? 'Saved' : '保存済') : isEn ? 'Save' : '保存'}</span>
+          </button>
+
+          {/* Saved Projects Dropdown */}
+          <div ref={menuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setIsProjectMenuOpen(!isProjectMenuOpen)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 cursor-pointer"
+              title="保存済み案件一覧"
             >
-              {activeTab === 'dashboard' && (
-                <DashboardTab
-                  onNavigateToTab={setActiveTab}
-                  onOpenProject={id => handleOpenProject(id, 'overview')}
-                  onNewProject={handleNewProject}
-                  onOpenQuickTool={handleQuickTool}
-                />
-              )}
+              <FolderOpen className="w-3.5 h-3.5 text-slate-500" />
+              <span className="hidden sm:inline">{isEn ? 'Sites' : '案件'} ({savedProjects.length})</span>
+            </button>
 
-              {activeTab === 'projects' && (
-                <ProjectsTab
-                  onOpenProject={id => handleOpenProject(id, 'overview')}
-                />
-              )}
+            {isProjectMenuOpen && (
+              <div className="absolute right-0 top-full mt-1.5 w-72 bg-white rounded-xl shadow-xl border border-slate-200 overflow-hidden z-50">
+                <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-slate-700">
+                    {isEn ? 'Saved BESS Sites (Local)' : '保存済み案件（ブラウザ保存）'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCreateNewProject}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:text-blue-900 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>新規</span>
+                  </button>
+                </div>
+                <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                  {savedProjects.map(p => (
+                    <div
+                      key={p.id}
+                      className={`px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-slate-50 ${
+                        p.id === project.id ? 'bg-blue-50/70' : ''
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProject(p);
+                          setIsProjectMenuOpen(false);
+                        }}
+                        className="text-left min-w-0 flex-1 cursor-pointer"
+                      >
+                        <div className="font-semibold text-slate-800 truncate">{p.projectName}</div>
+                        <div className="text-[10px] text-slate-500 font-mono">
+                          {p.pcsTotalKw}kW / {p.bessTotalKwh}kWh • {p.siteWidthM}×{p.siteDepthM}m
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteProject(p.id)}
+                        className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                        title="削除"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
 
-              {activeTab === 'workspace' && (
-                <ProjectWorkspace
-                  projectId={activeProjectId}
-                  subView={projectSubView}
-                  onSelectSubView={setProjectSubView}
-                  onBack={() => setActiveTab('projects')}
-                  onOpenLibrary={() => setActiveTab('library')}
-                  onOpenDatasheets={() => setActiveTab('datasheets')}
-                />
-              )}
+          {/* JP / EN Switch */}
+          <button
+            type="button"
+            onClick={() => setLang(lang === 'JP' ? 'EN' : 'JP')}
+            className="px-2 py-1.5 rounded-lg text-xs font-mono font-bold bg-slate-50 hover:bg-slate-100 border border-slate-200 text-[#002B49] cursor-pointer"
+            title="Switch JP / EN"
+          >
+            <span className={lang === 'JP' ? 'text-[#002B49]' : 'text-slate-400'}>JP</span>
+            <span className="text-slate-300 mx-0.5">/</span>
+            <span className={lang === 'EN' ? 'text-[#002B49]' : 'text-slate-400'}>EN</span>
+          </button>
 
-              {activeTab === 'library' && (
-                <EquipmentLibrary />
-              )}
+          {/* Disclaimer / About Button */}
+          <button
+            type="button"
+            onClick={() => setIsDisclaimerOpen(true)}
+            className="p-1.5 rounded-lg text-slate-500 hover:text-[#002B49] hover:bg-slate-100 cursor-pointer"
+            title="本ツールについて・免責事項"
+          >
+            <Info className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
 
-              {(activeTab === 'datasheets' || activeTab === 'ingest') && (
-                <IngestionTab
-                  onIngestionComplete={handleIngestionComplete}
-                  onNavigateToReview={handleNavigateToReview}
-                  onOpenSettings={() => setIsSettingsOpen(true)}
-                />
-              )}
+      {/* FULL-SCREEN ACTIVE WORKSPACE */}
+      <main className="flex-1 min-h-0 overflow-hidden">
+        {activeTab === 'haichi' && (
+          <HaichiCadTab
+            project={project}
+            onUpdateProject={setProject}
+            onLoadPreset={handleLoadPreset}
+            lang={lang}
+          />
+        )}
+        {activeTab === 'tansen' && (
+          <TansenCadTab project={project} onUpdateProject={setProject} lang={lang} />
+        )}
+        {activeTab === 'roi' && (
+          <BessRoiTab project={project} onUpdateProject={setProject} lang={lang} />
+        )}
+      </main>
 
-              {activeTab === 'review' && (
-                <ReviewWorkbench
-                  initialModelId={activeModelForReview}
-                  onCommittedToLibrary={handleCommittedToLibrary}
-                  currentUser={currentUser}
-                />
-              )}
-
-              {activeTab === 'cables' && (
-                <CableLibraryTab />
-              )}
-
-              {activeTab === 'price-book' && (
-                <PriceBookTab />
-              )}
-
-              {(activeTab === 'quick-engineering' || activeTab === 'tools' || activeTab === 'calculators') && (
-                <QuickEngineeringTab
-                  activeSubTab={quickToolInitialTab}
-                  onSelectSubTab={setQuickToolInitialTab}
-                  initialSubTab={quickToolInitialTab}
-                  lang={lang}
-                  onOpenProject={id => handleOpenProject(id, 'overview')}
-                  onSaveToProject={(calc) => {
-                    handleOpenProject('proj-chiba-solar', 'cable-voltage-drop');
-                  }}
-                  isLoggedIn={isLoggedIn}
-                  onOpenLogin={() => setIsLoginModalOpen(true)}
-                />
-              )}
-
-              {activeTab === 'boq' && (
-                <BOQQuotation />
-              )}
-
-              {activeTab === 'settings' && (
-                <SettingsTab
-                  onNavigateToTab={setActiveTab}
-                  onOpenDiagnostics={() => setIsDiagnosticsOpen(true)}
-                  onProviderChanged={handleProviderChanged}
-                />
-              )}
-            </motion.div>
-          </AnimatePresence>
-        </main>
-      </div>
-
-      {/* Diagnostics Modal */}
-      <DiagnosticsModal
-        isOpen={isDiagnosticsOpen}
-        onClose={() => setIsDiagnosticsOpen(false)}
-      />
-
-      {/* AI Settings Modal */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        onProviderChanged={handleProviderChanged}
-      />
-
-      {/* Login Modal */}
-      <LoginModal
-        isOpen={isLoginModalOpen}
-        onClose={() => setIsLoginModalOpen(false)}
-        onLoginSuccess={handleLoginSuccess}
-        currentUser={currentUser}
-      />
-
-      {/* Contact Modal */}
-      <ContactModal
-        isOpen={isContactModalOpen}
-        onClose={() => setIsContactModalOpen(false)}
-        defaultType={contactDefaultType}
-      />
-
-      {/* Company Profile Modal */}
-      <CompanyProfileModal
-        isOpen={isCompanyProfileOpen}
-        onClose={() => setIsCompanyProfileOpen(false)}
-        onOpenContact={() => {
-          setIsCompanyProfileOpen(false);
-          setContactDefaultType('technical_consulting');
-          setIsContactModalOpen(true);
-        }}
-        onOpenDesignQuotation={() => {
-          setIsCompanyProfileOpen(false);
-          handleOpenDesignQuotation();
-        }}
-      />
-
-      {/* Floating Multi-Turn Gemini AI Technical Chatbot */}
-      <ChatBotWidget
-        onOpenContact={() => {
-          setContactDefaultType('technical_consulting');
-          setIsContactModalOpen(true);
-        }}
-        onOpenEngineeringTools={() => {
-          setActiveTab('dashboard');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        onOpenDesignQuotation={handleOpenDesignQuotation}
-      />
+      {/* HONEST JAPANESE DISCLAIMER MODAL (免責事項) */}
+      {isDisclaimerOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setIsDisclaimerOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl p-5 space-y-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 className="text-sm font-bold text-[#002B49]">
+                {isEn ? 'About SOLNEXA BESS CAD & Disclaimer' : 'SOLNEXA BESS 設計・申請ツールについて（免責事項）'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setIsDisclaimerOpen(false)}
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="text-xs text-slate-600 space-y-2.5 leading-relaxed">
+              <p>
+                本ツールは、日本国内の系統用蓄電池（BESS）および太陽光併設FIP案件の<strong>初期検討・土地スクリーニング・接続検討事前図面作成</strong>を効率化するための独立系Webエンジニアリングツールです。
+              </p>
+              <ul className="list-disc pl-4 space-y-1">
+                <li><strong>配置図・消防離隔：</strong>消防法政令第19条および一般的な保有空地3m基準に基づく概略照査です。最終設置要件は所轄消防署との事前協議に従ってください。</li>
+                <li><strong>単線結線図 (SLD)：</strong>JEAC 9701（系統連系規程）に基づく基本構成図です。出力したDXFファイルをAutoCAD/Jw_cadで編集し、電気主任技術者または資格者の確認を経てご提出ください。</li>
+                <li><strong>収支・JEPX試算：</strong>過去データおよび入力条件に基づくシミュレーションであり、将来の電力市場価格や収益を保証するものではありません。</li>
+                <li><strong>データプライバシー：</strong>入力データおよびアップロードされたJEPX CSVはすべてブラウザ内で処理され、外部サーバーへ送信されません。</li>
+              </ul>
+            </div>
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setIsDisclaimerOpen(false)}
+                className="px-4 py-1.5 rounded-lg bg-[#002B49] text-white text-xs font-bold cursor-pointer"
+              >
+                閉じる
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
