@@ -392,22 +392,17 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
     };
   }, [doc]);
 
-  // Fit viewport to Site Polygon or Underlay
-  const handleFitView = useCallback(() => {
+  // Fit viewport to given points (or current Site Polygon / Underlay)
+  const fitToPoints = useCallback((pts: Point2D[]) => {
     const svg = svgRef.current;
-    if (!svg) return;
+    if (!svg || pts.length === 0) return;
     const rect = svg.getBoundingClientRect();
-    let xs = doc.sitePolygon.map(p => p.x);
-    let ys = doc.sitePolygon.map(p => p.y);
-    if (doc.underlay.kind !== 'none' && xs.length < 3) {
-      xs = [doc.underlay.offsetX, doc.underlay.offsetX + doc.underlay.worldWidthM];
-      ys = [doc.underlay.offsetY, doc.underlay.offsetY + doc.underlay.worldHeightM];
-    }
-    if (xs.length === 0) return;
-    const minX = Math.min(...xs) - 5;
-    const maxX = Math.max(...xs) + 5;
-    const minY = Math.min(...ys) - 5;
-    const maxY = Math.max(...ys) + 5;
+    const xs = pts.map(p => p.x);
+    const ys = pts.map(p => p.y);
+    const minX = Math.min(...xs) - 6;
+    const maxX = Math.max(...xs) + 6;
+    const minY = Math.min(...ys) - 6;
+    const maxY = Math.max(...ys) + 6;
     const contentW = Math.max(10, maxX - minX) * WORLD_PX_PER_M;
     const contentH = Math.max(10, maxY - minY) * WORLD_PX_PER_M;
     const nextZoom = Math.min(2.5, Math.max(0.25, Math.min((rect.width - 40) / contentW, (rect.height - 40) / contentH)));
@@ -415,7 +410,18 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
     const nextPanY = (rect.height - contentH * nextZoom) / 2 - minY * WORLD_PX_PER_M * nextZoom;
     setZoom(Number(nextZoom.toFixed(2)));
     setPan({ x: nextPanX, y: nextPanY });
-  }, [doc.sitePolygon, doc.underlay]);
+  }, []);
+
+  const handleFitView = useCallback(() => {
+    if (doc.sitePolygon.length >= 3) {
+      fitToPoints(doc.sitePolygon);
+    } else if (doc.underlay.kind !== 'none') {
+      fitToPoints([
+        { x: doc.underlay.offsetX, y: doc.underlay.offsetY },
+        { x: doc.underlay.offsetX + doc.underlay.worldWidthM, y: doc.underlay.offsetY + doc.underlay.worldHeightM }
+      ]);
+    }
+  }, [doc.sitePolygon, doc.underlay, fitToPoints]);
 
   useEffect(() => {
     const t = setTimeout(() => handleFitView(), 80);
@@ -674,7 +680,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
       );
       setShowUnderlay(true);
       setIsMapModalOpen(false);
-      setTimeout(() => handleFitView(), 80);
+      setTimeout(() => fitToPoints(centeredPoly), 50);
       flashToast(`国土地理院 航空写真を実縮尺 (${sat.worldWidthM}m × ${sat.worldHeightM}m) で読込完了！`);
     } catch (err: any) {
       setUnderlayError(err?.message || '航空写真タイルの取得に失敗しました');
@@ -1792,27 +1798,41 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                       </g>
                     )}
 
-                    {/* Labels */}
-                    <text
-                      x={0}
-                      y={-2}
-                      textAnchor="middle"
-                      fontSize={Math.min(11, Math.max(8, dPx * 0.24))}
-                      fontWeight="800"
-                      fill={strokeMap[eq.category]}
-                    >
-                      {eq.label}
-                    </text>
-                    <text
-                      x={0}
-                      y={10}
-                      textAnchor="middle"
-                      fontSize={Math.min(9, Math.max(7, dPx * 0.18))}
-                      fontFamily="monospace"
-                      fill="#475569"
-                    >
-                      {eq.w}×{eq.d}m {eq.sublabel ? `(${eq.sublabel})` : ''}
-                    </text>
+                    {/* Labels (auto-scaled to stay strictly inside box width & height) */}
+                    {(() => {
+                      const titleStr = eq.label;
+                      const dimStr = `${eq.w}×${eq.d}m`;
+                      const titleWeightLen = Array.from(titleStr).reduce((acc, ch) => acc + (ch.charCodeAt(0) > 127 ? 1.05 : 0.62), 0);
+                      const titleSize = Math.min(10.5, Math.max(6.2, (wPx - 8) / Math.max(2, titleWeightLen)), dPx * 0.24);
+                      const subFull = eq.sublabel ? `${dimStr} (${eq.sublabel})` : dimStr;
+                      const showFullSub = wPx >= subFull.length * 4.5;
+                      const subText = showFullSub ? subFull : eq.sublabel || dimStr;
+                      const subSize = Math.min(8.2, Math.max(5.8, (wPx - 8) / Math.max(4, subText.length * 0.62)), dPx * 0.18);
+                      return (
+                        <>
+                          <text
+                            x={0}
+                            y={-2}
+                            textAnchor="middle"
+                            fontSize={titleSize}
+                            fontWeight="800"
+                            fill={strokeMap[eq.category]}
+                          >
+                            {titleStr}
+                          </text>
+                          <text
+                            x={0}
+                            y={subSize + 1.5}
+                            textAnchor="middle"
+                            fontSize={subSize}
+                            fontFamily="monospace"
+                            fill="#475569"
+                          >
+                            {subText}
+                          </text>
+                        </>
+                      );
+                    })()}
                   </g>
                 );
               })}
