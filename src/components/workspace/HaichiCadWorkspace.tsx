@@ -272,12 +272,20 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
   const [tool, setTool] = useState<CadToolMode>('select');
   const [zoom, setZoom] = useState<number>(1.0);
   const [pan, setPan] = useState<Point2D>({ x: 30, y: 20 }); // SVG pan offset
-  const [snapStepM, setSnapStepM] = useState<number>(0.5);
+  const [snapStepM, setSnapStepM] = useState<number>(0); // Default OFF for smooth free-form map & CAD work
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const [showFireZones, setShowFireZones] = useState<boolean>(true);
   const [showUnderlay, setShowUnderlay] = useState<boolean>(true);
   const [activeHatchPattern, setActiveHatchPattern] = useState<HatchPatternType>('diagonal_red');
   const [activeStrokeColor, setActiveStrokeColor] = useState<string>('#0f172a');
+
+  // AutoCAD-style Plot Window (Print Frame) Selector State
+  const [printMode, setPrintMode] = useState<null | {
+    format: 'pdf' | 'png';
+    paper: 'A3_landscape' | 'A4_landscape' | 'free';
+    frame: { x: number; y: number; w: number; h: number };
+  }>(null);
+  const [isExportingPrint, setIsExportingPrint] = useState<boolean>(false);
 
   // Selection & Drawing Buffers
   const [selectedEquipId, setSelectedEquipId] = useState<string | null>(null);
@@ -294,6 +302,8 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
     | { kind: 'equip'; id: string; startWorld: Point2D; origX: number; origY: number }
     | { kind: 'vertex'; index: number }
     | { kind: 'underlay'; startWorld: Point2D; origOffX: number; origOffY: number }
+    | { kind: 'print_draw'; startWorld: Point2D }
+    | { kind: 'print_move'; startWorld: Point2D; origFrame: { x: number; y: number; w: number; h: number } }
   >(null);
 
   // Modals / Popovers / Context Menu State
@@ -655,6 +665,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
       if (e.key === 'Escape') {
+        setPrintMode(null);
         setDraftPoints([]);
         setContextMenu(null);
         setTool('select');
@@ -858,7 +869,20 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
 
     if (e.button !== 0) return;
 
-    const wPt = clientToWorld(e.clientX, e.clientY, tool !== 'calibrate');
+    const wPt = clientToWorld(e.clientX, e.clientY, tool !== 'calibrate' && !printMode);
+
+    // Plot-Window Print Frame Selection Mode: drag inside frame to move, or drag anywhere outside to draw new window!
+    if (printMode) {
+      const f = printMode.frame;
+      const inside = wPt.x >= f.x && wPt.x <= f.x + f.w && wPt.y >= f.y && wPt.y <= f.y + f.h;
+      if (inside) {
+        dragModeRef.current = { kind: 'print_move', startWorld: wPt, origFrame: { ...f } };
+      } else {
+        dragModeRef.current = { kind: 'print_draw', startWorld: wPt };
+        setPrintMode(prev => (prev ? { ...prev, frame: { x: wPt.x, y: wPt.y, w: 1, h: 1 } } : null));
+      }
+      return;
+    }
 
     // Drawing tools click workflow
     if (tool === 'calibrate') {
@@ -1017,6 +1041,46 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
         ...prev,
         sitePolygon: prev.sitePolygon.map((pt, idx) => (idx === drag.index ? wPt : pt))
       }));
+    } else if (drag.kind === 'print_move') {
+      const dx = wPt.x - drag.startWorld.x;
+      const dy = wPt.y - drag.startWorld.y;
+      setPrintMode(prev =>
+        prev
+          ? {
+              ...prev,
+              frame: {
+                ...drag.origFrame,
+                x: Number((drag.origFrame.x + dx).toFixed(2)),
+                y: Number((drag.origFrame.y + dy).toFixed(2))
+              }
+            }
+          : null
+      );
+    } else if (drag.kind === 'print_draw') {
+      const dx = wPt.x - drag.startWorld.x;
+      const dy = wPt.y - drag.startWorld.y;
+      setPrintMode(prev => {
+        if (!prev) return null;
+        let w = Math.max(4, Math.abs(dx));
+        let h = Math.max(3, Math.abs(dy));
+        if (prev.paper !== 'free') {
+          // Lock to A3/A4 landscape printable aspect ratio (~1.48 : 1)
+          const aspect = 1.48;
+          if (w / h > aspect) h = w / aspect;
+          else w = h * aspect;
+        }
+        const x = dx >= 0 ? drag.startWorld.x : drag.startWorld.x - w;
+        const y = dy >= 0 ? drag.startWorld.y : drag.startWorld.y - h;
+        return {
+          ...prev,
+          frame: {
+            x: Number(x.toFixed(2)),
+            y: Number(y.toFixed(2)),
+            w: Number(w.toFixed(2)),
+            h: Number(h.toFixed(2))
+          }
+        };
+      });
     } else if (drag.kind === 'underlay') {
       const dx = wPt.x - drag.startWorld.x;
       const dy = wPt.y - drag.startWorld.y;
@@ -1137,103 +1201,259 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const handleExportPng = async () => {
-    const svgEl = svgRef.current;
-    if (!svgEl) return;
-    const rect = svgEl.getBoundingClientRect();
-    const outW = 1920;
-    const outH = Math.max(960, Math.round((outW * rect.height) / Math.max(1, rect.width)));
-    const scaleX = outW / Math.max(1, rect.width);
-    const scaleY = outH / Math.max(1, rect.height);
+  // Compute smart default Plot-Window Frame enclosing Site Polygon + Equipment (including Poles)
+  const computeAutoPrintFrame = useCallback(
+    (paper: 'A3_landscape' | 'A4_landscape' | 'free') => {
+      const xs: number[] = [...doc.sitePolygon.map(p => p.x)];
+      const ys: number[] = [...doc.sitePolygon.map(p => p.y)];
+      doc.equipment.forEach(eq => {
+        xs.push(eq.x - eq.w / 2 - 2, eq.x + eq.w / 2 + 2);
+        ys.push(eq.y - eq.d / 2 - 2, eq.y + eq.d / 2 + 2);
+      });
+      if (xs.length === 0) return { x: 0, y: 0, w: 60, h: 40 };
+      const pad = 5;
+      let minX = Math.min(...xs) - pad;
+      let maxX = Math.max(...xs) + pad;
+      let minY = Math.min(...ys) - pad;
+      let maxY = Math.max(...ys) + pad;
+      let w = Math.max(12, maxX - minX);
+      let h = Math.max(10, maxY - minY);
+      if (paper !== 'free') {
+        const aspect = 1.48;
+        const cx = (minX + maxX) / 2;
+        const cy = (minY + maxY) / 2;
+        if (w / h > aspect) h = w / aspect;
+        else w = h * aspect;
+        minX = cx - w / 2;
+        minY = cy - h / 2;
+      }
+      return { x: Number(minX.toFixed(1)), y: Number(minY.toFixed(1)), w: Number(w.toFixed(1)), h: Number(h.toFixed(1)) };
+    },
+    [doc.equipment, doc.sitePolygon]
+  );
 
-    const canvas = document.createElement('canvas');
-    canvas.width = outW;
-    canvas.height = outH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+  const computeCurrentViewportFrame = useCallback(() => {
+    const pxPerM = WORLD_PX_PER_M * zoom;
+    const x = -pan.x / pxPerM;
+    const y = -pan.y / pxPerM;
+    const w = svgSize.w / pxPerM;
+    const h = svgSize.h / pxPerM;
+    return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), w: Number(w.toFixed(1)), h: Number(h.toFixed(1)) };
+  }, [pan, svgSize, zoom]);
 
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, outW, outH);
-
-    // 1. If Live Satellite Map is active, draw all visible CORS map tiles cleanly onto canvas first
-    if (liveMapState) {
-      const loadCorsImg = (url: string): Promise<HTMLImageElement | null> =>
-        new Promise(resolve => {
-          const im = new Image();
-          im.crossOrigin = 'anonymous';
-          im.onload = () => resolve(im);
-          im.onerror = () => resolve(null);
-          im.src = url;
-        });
-
-      ctx.save();
-      ctx.globalAlpha = doc.underlay.opacity;
-      await Promise.all(
-        liveMapState.tiles.map(async t => {
-          const base = await loadCorsImg(t.url);
-          const dx = (pan.x + t.worldX * WORLD_PX_PER_M * zoom) * scaleX;
-          const dy = (pan.y + t.worldY * WORLD_PX_PER_M * zoom) * scaleY;
-          const dw = t.worldSizeM * WORLD_PX_PER_M * zoom * scaleX + 1;
-          const dh = t.worldSizeM * WORLD_PX_PER_M * zoom * scaleY + 1;
-          if (base) ctx.drawImage(base, dx, dy, dw, dh);
-          if (t.overlayUrl) {
-            const ov = await loadCorsImg(t.overlayUrl);
-            if (ov) ctx.drawImage(ov, dx, dy, dw, dh);
-          }
-        })
-      );
-      ctx.restore();
-    }
-
-    // 2. Clone SVG without external live-map-tile <image> nodes so SVG data-URI renders cleanly on top
-    const clone = svgEl.cloneNode(true) as SVGSVGElement;
-    clone.querySelectorAll('[data-live-map-tiles="true"]').forEach(n => n.remove());
-    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    clone.setAttribute('width', String(rect.width));
-    clone.setAttribute('height', String(rect.height));
-    const str = new XMLSerializer().serializeToString(clone);
-
-    const svgImg = new Image();
-    svgImg.onload = () => {
-      ctx.drawImage(svgImg, 0, 0, outW, outH);
-      const a = document.createElement('a');
-      a.href = canvas.toDataURL('image/png');
-      a.download = `SOLNEXA_Haichi_${Date.now()}.png`;
-      a.click();
-    };
-    svgImg.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(str);
+  const openPrintFrameSelector = (format: 'pdf' | 'png') => {
+    setSelectedEquipId(null);
+    setSelectedPrimId(null);
+    setDraftPoints([]);
+    setTool('select');
+    const paper: 'A3_landscape' | 'A4_landscape' | 'free' = format === 'pdf' ? 'A3_landscape' : 'free';
+    setPrintMode({
+      format,
+      paper,
+      frame: computeAutoPrintFrame(paper)
+    });
+    flashToast('印刷・出力枠をドラッグで調整（または枠外ドラッグで新規範囲指定）して「選択範囲を出力」を押してください');
   };
 
-  const handlePrintPdf = () => {
-    const str = buildCleanExportSvgString();
+  /** Build exact cropped SVG string for a world-meter Plot Window Frame (with high-res map tiles hydrated if satellite active) */
+  const buildWindowVectorSvg = (
+    frame: { x: number; y: number; w: number; h: number },
+    includeLiveMapTilesInline: boolean
+  ): string => {
+    const svgEl = svgRef.current;
+    if (!svgEl) return '';
+    const clone = svgEl.cloneNode(true) as SVGSVGElement;
+    // Strip interactive print-window overlay & live-map-tiles (we re-hydrate exact high-res tiles for frame!)
+    clone.querySelectorAll('[data-print-frame-ui="true"]').forEach(n => n.remove());
+    clone.querySelectorAll('[data-live-map-tiles="true"]').forEach(n => n.remove());
+
+    const vx = frame.x * WORLD_PX_PER_M;
+    const vy = frame.y * WORLD_PX_PER_M;
+    const vw = frame.w * WORLD_PX_PER_M;
+    const vh = frame.h * WORLD_PX_PER_M;
+
+    const camG = clone.querySelector('[data-camera-group="true"]');
+    if (camG) {
+      camG.removeAttribute('transform');
+      if (
+        includeLiveMapTilesInline &&
+        showUnderlay &&
+        doc.underlay.kind === 'satellite_map' &&
+        typeof doc.underlay.lat === 'number' &&
+        typeof doc.underlay.lon === 'number'
+      ) {
+        const printTiles = computeVisibleMapTiles({
+          originLat: doc.underlay.lat,
+          originLon: doc.underlay.lon,
+          anchorX: doc.underlay.anchorX ?? 30,
+          anchorY: doc.underlay.anchorY ?? 20,
+          layer: doc.underlay.mapLayer || 'hybrid',
+          viewMinX: frame.x,
+          viewMaxX: frame.x + frame.w,
+          viewMinY: frame.y,
+          viewMaxY: frame.y + frame.h,
+          screenPxPerMeter: 1800 / Math.max(10, frame.w)
+        });
+        const ns = 'http://www.w3.org/2000/svg';
+        const gTiles = document.createElementNS(ns, 'g');
+        gTiles.setAttribute('opacity', String(doc.underlay.opacity));
+        for (const t of printTiles.tiles) {
+          const im = document.createElementNS(ns, 'image');
+          im.setAttribute('href', t.url);
+          im.setAttribute('x', String(t.worldX * WORLD_PX_PER_M));
+          im.setAttribute('y', String(t.worldY * WORLD_PX_PER_M));
+          im.setAttribute('width', String(t.worldSizeM * WORLD_PX_PER_M + 0.6));
+          im.setAttribute('height', String(t.worldSizeM * WORLD_PX_PER_M + 0.6));
+          im.setAttribute('preserveAspectRatio', 'none');
+          gTiles.appendChild(im);
+          if (t.overlayUrl) {
+            const ov = document.createElementNS(ns, 'image');
+            ov.setAttribute('href', t.overlayUrl);
+            ov.setAttribute('x', String(t.worldX * WORLD_PX_PER_M));
+            ov.setAttribute('y', String(t.worldY * WORLD_PX_PER_M));
+            ov.setAttribute('width', String(t.worldSizeM * WORLD_PX_PER_M + 0.6));
+            ov.setAttribute('height', String(t.worldSizeM * WORLD_PX_PER_M + 0.6));
+            ov.setAttribute('preserveAspectRatio', 'none');
+            gTiles.appendChild(ov);
+          }
+        }
+        camG.insertBefore(gTiles, camG.firstChild);
+      }
+    }
+
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    clone.setAttribute('viewBox', `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
+    clone.setAttribute('width', String(Math.round(vw)));
+    clone.setAttribute('height', String(Math.round(vh)));
+    clone.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    return new XMLSerializer().serializeToString(clone);
+  };
+
+  const executeWindowExportPng = async (frame: { x: number; y: number; w: number; h: number }) => {
+    setIsExportingPrint(true);
+    try {
+      const outW = 2000;
+      const outH = Math.max(700, Math.round((outW * frame.h) / Math.max(1, frame.w)));
+      const canvas = document.createElement('canvas');
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, outW, outH);
+
+      // 1. Hydrate & draw exact high-res CORS map tiles for the selected Plot Window Frame
+      if (
+        showUnderlay &&
+        doc.underlay.kind === 'satellite_map' &&
+        typeof doc.underlay.lat === 'number' &&
+        typeof doc.underlay.lon === 'number'
+      ) {
+        const printTiles = computeVisibleMapTiles({
+          originLat: doc.underlay.lat,
+          originLon: doc.underlay.lon,
+          anchorX: doc.underlay.anchorX ?? 30,
+          anchorY: doc.underlay.anchorY ?? 20,
+          layer: doc.underlay.mapLayer || 'hybrid',
+          viewMinX: frame.x,
+          viewMaxX: frame.x + frame.w,
+          viewMinY: frame.y,
+          viewMaxY: frame.y + frame.h,
+          screenPxPerMeter: outW / Math.max(10, frame.w)
+        });
+        const loadCorsImg = (url: string): Promise<HTMLImageElement | null> =>
+          new Promise(resolve => {
+            const im = new Image();
+            im.crossOrigin = 'anonymous';
+            im.onload = () => resolve(im);
+            im.onerror = () => resolve(null);
+            im.src = url;
+          });
+
+        const pxPerMOutX = outW / frame.w;
+        const pxPerMOutY = outH / frame.h;
+        ctx.save();
+        ctx.globalAlpha = doc.underlay.opacity;
+        await Promise.all(
+          printTiles.tiles.map(async t => {
+            const base = await loadCorsImg(t.url);
+            const dx = (t.worldX - frame.x) * pxPerMOutX;
+            const dy = (t.worldY - frame.y) * pxPerMOutY;
+            const dw = t.worldSizeM * pxPerMOutX + 1;
+            const dh = t.worldSizeM * pxPerMOutY + 1;
+            if (base) ctx.drawImage(base, dx, dy, dw, dh);
+            if (t.overlayUrl) {
+              const ov = await loadCorsImg(t.overlayUrl);
+              if (ov) ctx.drawImage(ov, dx, dy, dw, dh);
+            }
+          })
+        );
+        ctx.restore();
+      }
+
+      // 2. Draw cropped CAD vector SVG cleanly on top
+      const vectorStr = buildWindowVectorSvg(frame, false);
+      await new Promise<void>(resolve => {
+        const svgImg = new Image();
+        svgImg.onload = () => {
+          ctx.drawImage(svgImg, 0, 0, outW, outH);
+          const a = document.createElement('a');
+          a.href = canvas.toDataURL('image/png');
+          a.download = `SOLNEXA_Haichi_${Math.round(frame.w)}x${Math.round(frame.h)}m.png`;
+          a.click();
+          resolve();
+        };
+        svgImg.onerror = () => resolve();
+        svgImg.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(vectorStr);
+      });
+      setPrintMode(null);
+      flashToast(`選択範囲 (${frame.w.toFixed(1)}m × ${frame.h.toFixed(1)}m) の高解像度PNGを保存しました`);
+    } finally {
+      setIsExportingPrint(false);
+    }
+  };
+
+  const executeWindowPrintPdf = (
+    frame: { x: number; y: number; w: number; h: number },
+    paper: 'A3_landscape' | 'A4_landscape' | 'free'
+  ) => {
+    const str = buildWindowVectorSvg(frame, true);
     if (!str) return;
-    const w = window.open('', '_blank', 'width=1280,height=900');
+    const isA4 = paper === 'A4_landscape';
+    const pageRule = isA4 ? 'A4 landscape' : 'A3 landscape';
+    const printMmW = isA4 ? 270 : 385;
+    const printMmH = isA4 ? 172 : 248;
+    const estScale = Math.max(10, Math.round(Math.max((frame.w * 1000) / printMmW, (frame.h * 1000) / printMmH)));
+
+    const w = window.open('', '_blank', 'width=1320,height=920');
     if (!w) return;
     w.document.write(`<!DOCTYPE html>
 <html>
 <head>
   <title>配置図 - ${project.projectName}</title>
   <style>
-    @page { size: A3 landscape; margin: 8mm; }
-    body { margin: 0; font-family: 'Noto Sans JP', sans-serif; color: #0f172a; }
-    .sheet { border: 2px solid #002b49; padding: 10px; box-sizing: border-box; height: 96vh; display: flex; flex-direction: column; }
-    .canvas-wrap { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-    .canvas-wrap svg { width: 100%; height: 100%; }
-    .titleblock { border-top: 2px solid #002b49; margin-top: 8px; padding-top: 6px; display: flex; justify-content: space-between; font-size: 12px; }
+    @page { size: ${pageRule}; margin: 7mm; }
+    body { margin: 0; font-family: 'Noto Sans JP', sans-serif; color: #0f172a; background: #fff; }
+    .sheet { border: 2px solid #002b49; padding: 8px; box-sizing: border-box; height: 96vh; display: flex; flex-direction: column; }
+    .canvas-wrap { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; border: 1px solid #cbd5e1; background: #fff; }
+    .canvas-wrap svg { width: 100%; height: 100%; display: block; }
+    .titleblock { border-top: 2px solid #002b49; margin-top: 6px; padding-top: 6px; display: flex; justify-content: space-between; gap: 12px; font-size: 11px; flex-wrap: wrap; }
   </style>
 </head>
 <body>
   <div class="sheet">
     <div class="canvas-wrap">${str}</div>
     <div class="titleblock">
-      <div><strong>図面名称：</strong>機器配置図・消防保有空地検討図 (SOLNEXA CAD) &nbsp;|&nbsp; <strong>件名：</strong>${project.projectName}</div>
-      <div><strong>敷地面積：</strong>${evaluation.areaM2.toFixed(1)}㎡ (${evaluation.tsubo.toFixed(0)}坪) &nbsp;|&nbsp; <strong>容量：</strong>${project.pcsTotalKw}kW / ${evaluation.totalKwh.toLocaleString()}kWh &nbsp;|&nbsp; <strong>判定：</strong>${evaluation.firePass ? '適合 (PASS)' : '要確認'}</div>
+      <div><strong>図面名称：</strong>機器配置図・消防保有空地検討図 (SOLNEXA) &nbsp;|&nbsp; <strong>件名：</strong>${project.projectName}</div>
+      <div><strong>出力範囲：</strong>${frame.w.toFixed(1)}m × ${frame.h.toFixed(1)}m (目安縮尺 S≈1:${estScale} / ${isA4 ? 'A4横' : 'A3横'}) &nbsp;|&nbsp; <strong>敷地：</strong>${evaluation.areaM2.toFixed(1)}㎡ (${evaluation.tsubo.toFixed(0)}坪) &nbsp;|&nbsp; <strong>容量：</strong>${project.pcsTotalKw}kW / ${evaluation.totalKwh.toLocaleString()}kWh &nbsp;|&nbsp; <strong>判定：</strong>${evaluation.firePass ? '適合 (PASS)' : '要確認'}</div>
     </div>
   </div>
-  <script>setTimeout(() => window.print(), 350);</script>
+  <script>setTimeout(() => window.print(), 750);</script>
 </body>
 </html>`);
     w.document.close();
+    setPrintMode(null);
   };
 
   const selectedEquip = doc.equipment.find(e => e.id === selectedEquipId) || null;
@@ -1456,19 +1676,27 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
 
           <button
             type="button"
-            onClick={handlePrintPdf}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold cursor-pointer"
-            title="A3横 PDF印刷"
+            onClick={() => openPrintFrameSelector('pdf')}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold cursor-pointer ${
+              printMode?.format === 'pdf'
+                ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
+                : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-300'
+            }`}
+            title="印刷したい範囲を枠で選んでPDF出力（AutoCAD 窓印刷方式）"
           >
-            <Printer className="w-3.5 h-3.5 text-slate-600" />
-            <span className="hidden sm:inline">PDF</span>
+            <Printer className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">PDF (範囲印刷)</span>
           </button>
 
           <button
             type="button"
-            onClick={handleExportPng}
-            className="hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold cursor-pointer"
-            title="PNG画像出力"
+            onClick={() => openPrintFrameSelector('png')}
+            className={`hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+              printMode?.format === 'png'
+                ? 'bg-blue-600 text-white border-blue-700'
+                : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+            }`}
+            title="出力したい範囲を枠で選んで高解像度PNG保存"
           >
             <span>PNG</span>
           </button>
@@ -1621,8 +1849,80 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
             </div>
           )}
 
+          {/* FLOATING AUTOCAD PLOT-WINDOW PRINT FRAME BAR (When PDF / PNG range selection active) */}
+          {printMode && (
+            <div className="absolute top-9 left-1/2 -translate-x-1/2 z-30 bg-[#002B49] text-white rounded-xl px-3 py-2 shadow-2xl border border-blue-400/50 flex flex-wrap items-center gap-2 text-xs max-w-[96%]">
+              <span className="font-bold text-amber-300 flex items-center gap-1 shrink-0">
+                <Printer className="w-3.5 h-3.5" />
+                <span>{printMode.format === 'pdf' ? 'PDF印刷範囲を選択' : 'PNG出力範囲を選択'}</span>
+              </span>
+              <span className="text-[11px] text-slate-200 hidden xl:inline">
+                枠内ドラッグで移動 / 枠外ドラッグで新規囲み（ホイールで地図ズーム可）
+              </span>
+              <div className="flex items-center bg-white/10 rounded-lg p-0.5 text-[10px] font-bold">
+                {(
+                  [
+                    { id: 'A3_landscape', label: 'A3横' },
+                    { id: 'A4_landscape', label: 'A4横' },
+                    { id: 'free', label: '自由枠' }
+                  ] as const
+                ).map(opt => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      setPrintMode(prev =>
+                        prev ? { ...prev, paper: opt.id, frame: computeAutoPrintFrame(opt.id) } : null
+                      )
+                    }
+                    className={`px-2 py-1 rounded cursor-pointer ${
+                      printMode.paper === opt.id ? 'bg-amber-400 text-[#002B49]' : 'text-slate-200 hover:bg-white/10'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPrintMode(prev => (prev ? { ...prev, frame: computeCurrentViewportFrame() } : null))}
+                className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 text-[10px] font-bold cursor-pointer"
+              >
+                現在画面を枠に
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrintMode(prev => (prev ? { ...prev, frame: computeAutoPrintFrame(prev.paper) } : null))}
+                className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 text-[10px] font-bold cursor-pointer"
+              >
+                敷地フィット
+              </button>
+              <button
+                type="button"
+                disabled={isExportingPrint}
+                onClick={() =>
+                  printMode.format === 'pdf'
+                    ? executeWindowPrintPdf(printMode.frame, printMode.paper)
+                    : executeWindowExportPng(printMode.frame)
+                }
+                className="px-3 py-1.5 rounded-lg bg-[#d81a28] hover:bg-[#b51420] text-white text-xs font-extrabold inline-flex items-center gap-1 shadow cursor-pointer disabled:opacity-50"
+              >
+                {isExportingPrint ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
+                <span>{printMode.format === 'pdf' ? 'この枠内をPDF出力' : 'この枠内をPNG保存'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrintMode(null)}
+                className="p-1 text-slate-300 hover:text-white cursor-pointer"
+                title="キャンセル (Esc)"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           {/* FLOATING LIVE MAP LAYER & RANGE CONTROLS (When Satellite Map is active) */}
-          {doc.underlay.kind === 'satellite_map' && (
+          {doc.underlay.kind === 'satellite_map' && !printMode && (
             <div className="absolute top-9 right-3 z-20 flex flex-wrap items-center gap-1 bg-white/95 backdrop-blur-xs border border-slate-200 rounded-xl p-1 shadow-md text-[11px]">
               {(
                 [
@@ -1743,7 +2043,7 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
             </defs>
 
             {/* Camera Transform Group */}
-            <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
+            <g data-camera-group="true" transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
               {/* Infinite World Background Grid (hidden when opaque satellite map covers viewport, or subtle) */}
               {showGrid && !liveMapState && (
                 <rect x={-50000} y={-50000} width={100000} height={100000} fill="url(#cad-grid-5m)" />
@@ -2389,6 +2689,83 @@ export const HaichiCadWorkspace: React.FC<HaichiCadWorkspaceProps> = ({
                   )}
                 </g>
               )}
+
+              {/* LAYER 8: AUTOCAD-STYLE PLOT WINDOW (PRINT FRAME SELECTION OVERLAY) */}
+              {printMode && (() => {
+                const f = printMode.frame;
+                const fx = f.x * WORLD_PX_PER_M;
+                const fy = f.y * WORLD_PX_PER_M;
+                const fw = f.w * WORLD_PX_PER_M;
+                const fh = f.h * WORLD_PX_PER_M;
+                const isA4 = printMode.paper === 'A4_landscape';
+                const estScale = Math.max(
+                  10,
+                  Math.round(Math.max((f.w * 1000) / (isA4 ? 270 : 385), (f.h * 1000) / (isA4 ? 172 : 248)))
+                );
+                const big = 200000;
+                return (
+                  <g data-print-frame-ui="true">
+                    {/* 4-rect outside dim mask */}
+                    <rect x={-big} y={-big} width={big * 2} height={big + fy} fill="rgba(15,23,42,0.42)" pointerEvents="none" />
+                    <rect x={-big} y={fy + fh} width={big * 2} height={big} fill="rgba(15,23,42,0.42)" pointerEvents="none" />
+                    <rect x={-big} y={fy} width={big + fx} height={fh} fill="rgba(15,23,42,0.42)" pointerEvents="none" />
+                    <rect x={fx + fw} y={fy} width={big} height={fh} fill="rgba(15,23,42,0.42)" pointerEvents="none" />
+
+                    {/* Crisp dashed print window box */}
+                    <rect
+                      x={fx}
+                      y={fy}
+                      width={fw}
+                      height={fh}
+                      fill="rgba(59,130,246,0.04)"
+                      stroke="#2563eb"
+                      strokeWidth={2.5 / zoom}
+                      strokeDasharray={`${8 / zoom} ${4 / zoom}`}
+                      className="cursor-move"
+                    />
+                    {/* Corner ticks */}
+                    {[
+                      [fx, fy],
+                      [fx + fw, fy],
+                      [fx + fw, fy + fh],
+                      [fx, fy + fh]
+                    ].map(([cx, cy], idx) => (
+                      <rect
+                        key={idx}
+                        x={cx - 4 / zoom}
+                        y={cy - 4 / zoom}
+                        width={8 / zoom}
+                        height={8 / zoom}
+                        fill="#ffffff"
+                        stroke="#2563eb"
+                        strokeWidth={2 / zoom}
+                        pointerEvents="none"
+                      />
+                    ))}
+                    {/* Frame dimension & estimated print scale badge */}
+                    <g transform={`translate(${fx}, ${fy - 22 / zoom})`} pointerEvents="none">
+                      <rect
+                        x={0}
+                        y={0}
+                        width={235 / zoom}
+                        height={18 / zoom}
+                        rx={4 / zoom}
+                        fill="#2563eb"
+                      />
+                      <text
+                        x={8 / zoom}
+                        y={12.5 / zoom}
+                        fontSize={10.5 / zoom}
+                        fontWeight="800"
+                        fontFamily="monospace"
+                        fill="#ffffff"
+                      >
+                        印刷枠: {f.w.toFixed(1)}m × {f.h.toFixed(1)}m (目安 S≈1:{estScale})
+                      </text>
+                    </g>
+                  </g>
+                );
+              })()}
             </g>
           </svg>
 
